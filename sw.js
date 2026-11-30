@@ -1,5 +1,5 @@
 /* Live Wire service worker: offline cache, versioned so updates reach every device. */
-const VERSION='7e4330e88f';
+const VERSION='27a3c60d48';
 const CACHE='livewire-'+VERSION;
 const ASSETS=['./','./index.html','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png','./icons/apple-touch-icon.png','./icons/favicon-32.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(u=>new Request(u,{cache:'reload'})))))});

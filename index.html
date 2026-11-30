@@ -321,7 +321,23 @@ function money(n){return '$'+Math.round(n).toLocaleString()}
 const SAVE_KEY='livewire_mn_v1',SAVE_BAK=SAVE_KEY+'_bak';
 const STORE_INFO={ok:true,err:'',fresh:true,restored:'',persist:null};
 function storeTest(){try{localStorage.setItem('__lw_test','1');const ok=localStorage.getItem('__lw_test')==='1';localStorage.removeItem('__lw_test');if(!ok)STORE_INFO.err='read-back failed';return ok}catch(e){STORE_INFO.err=String(e&&e.name||e);return false}}
-const DEF={v:1,xp:0,cash:0,hours:0,stars:{},best:{},topic:{},sims:[],jobsDone:0,tapeBest:0,settings:{sound:true,hap:true,loupe:true,hints:true,popq:true,text:0},daily:{date:'',done:false,streak:0},exam:null,missed:{}};
+const DEF={v:1,xp:0,cash:0,hours:0,stars:{},best:{},topic:{},sims:[],jobsDone:0,tapeBest:0,settings:{sound:true,hap:true,loupe:true,hints:true,popq:true,text:0},daily:{date:'',done:false,streak:0},exam:null,missed:{},diff:'app'};
+/* ---------- difficulty tiers (round 5). Old saves have no diff → Apprentice (= the original balance). ---------- */
+const DIFF={T:{
+ nov:{k:'nov',n:'Novice',e:'🌱',col:'#3ccf6e',pay:.8,tol:2,time:1.25,w:[3,1.4,.45],retry:1,upfront:1,guide:1,freeShow:1,hints:1,hintCost:0,
+  d:'Learning the trade. More hints: a second try on practice questions, the formula set up with your numbers, a highlighted next step, wider tape/bending tolerance, +25% exam time and 1 free Show me per job.',pd:'Pay ×0.8'},
+ app:{k:'app',n:'Apprentice',e:'🔧',col:'#ffd23a',pay:1,tol:1,time:1,w:[1,1,1],hints:1,hintCost:0,
+  d:'The standard game: normal hints, a mixed question pool and normal tolerances.',pd:'Pay ×1'},
+ kn:{k:'kn',n:'Knowledgeable',e:'🧠',col:'#ff7a59',pay:1.25,tol:.6,time:.85,w:[.35,1.2,3],near:1,hints:0,hintCost:50,
+  d:'For working electricians. Harder questions (multi-step calcs, code lookups), near-miss calc answers, tighter tolerances, −15% exam time. No free hints: Show me costs $50.',pd:'Pay ×1.25'}},
+ ORDER:['nov','app','kn'],
+ id(){const d=typeof S!=='undefined'&&S&&S.diff;return this.T[d]?d:'app'},
+ get c(){return this.T[this.id()]},
+ is(k){return this.id()===k},
+ tol(x,floor){return Math.max(floor||0,x*this.c.tol)},
+ /* Novice: the first Show me in a job is free (no star cap). Returns true if it covered this use. */
+ freeUse(R){if(!this.c.freeShow||!R||R._novFree)return false;R._novFree=1;return true}
+};
 let S;
 function load(){STORE_INFO.ok=storeTest();let raw=null,obj=null;try{raw=localStorage.getItem(SAVE_KEY)}catch(e){}if(raw){try{obj=JSON.parse(raw)}catch(e){obj=null;try{localStorage.setItem(SAVE_KEY+'_corrupt',raw)}catch(e2){}}}
  if(!obj||typeof obj!=='object'){let b=null;try{b=localStorage.getItem(SAVE_BAK)}catch(e){}try{obj=b?JSON.parse(b):null;if(obj)STORE_INFO.restored='backup'}catch(e){obj=null}}
@@ -1140,7 +1156,7 @@ function wireScene(def,R){const J=new WireJob(def,R);const sc={showMe:()=>wireDe
   return[{t:'+ Pigtail',c:'gh',f:()=>msgBox('Add a pigtail','Pick a conductor color for a short jumper:',[{t:'Bare (ground)',f:()=>J.addPigtail('bare')},{t:'White',f:()=>J.addPigtail('wht')},{t:'Black',f:()=>J.addPigtail('blk')}])},{t:J.reidMode?'✓ Tape mode':'🖤 Tape',c:J.reidMode?'y':'gh',f:()=>{J.reidMode=!J.reidMode;R.ui()}},{t:'⚡ Breaker ON',c:'y',f:()=>sc.power()}]},
  power(){J.reidMode=false;J.tripped=false;SFX.breaker();hap(20);const g=J.grade();J.lastGrade=g;if(g.short){setTimeout(()=>{J.trip();R.fail('Breaker tripped!',g.notes.concat(['Look for a hot conductor touching a white or bare conductor, or a switch that connects hot directly to neutral. Turn the breaker off and fix it.']))},250);return}
   J.energized=true;J.flash=.25;setTimeout(()=>{const r=J.liveState();if(r.lamp){SFX.hum();SFX.good();sparks(J.W/2,J.prevH*.5,24,'#fff3a0')}},300);R.ui()},
- finish(){const g=J.grade();if(!g.func){SFX.bad();R.fail('Inspection: not working yet',g.notes.concat(['Turn the breaker off and rewire. Hint: '+(def.hint||'check each terminal.')]));J.energized=false;R.ui();return}
+ finish(){const g=J.grade();if(!g.func){SFX.bad();R.fail('Inspection: not working yet',g.notes.concat(['Turn the breaker off and rewire.'+(DIFF.c.hints?' Hint: '+(def.hint||'check each terminal.'):'')]));J.energized=false;R.ui();return}
   const stars=g.viol.length===0?3:g.viol.length===1?2:1;const notes=g.notes.concat(g.viol.map(v=>'<span class="bad">✗ Code: '+v+'</span>'));if(!g.viol.length)notes.push('<span class="ok">✓ Inspector: all grounds bonded, polarity correct, conductors identified. Approved!</span>');
   SFX.great();sparks(J.W/2,J.prevH*.5,40,'#fff3a0');R.next({stars,notes})},
  draw:(c,w,h,dt)=>J.draw(c,w,h,dt),down:p=>J.down(p),move:p=>J.move(p),up:p=>J.up(p),get loupe(){return J.loupe}};
@@ -1226,7 +1242,7 @@ function bendStep(plan,R,store){const B={title:'Bend',i:0,ref:'arrow',sB:null,th
    // zoom inset
    B.drawInset(c,w,h,q)}
   // angle readout
-  if(B.drag==='bend'){const a=B.theta;if(S.settings.hints)txt(c,Math.round(a)+'°',B.pivot.x-60,B.pivot.y-20,{s:22,w:900,c:'#fff',sh:1});if(Math.abs(a-90)<15&&plan.bends[B.i].ang===90){drawLevel(c,B.pivot.x-90,B.pivot.y+30,90,Math.PI/2-(a-90)*Math.PI/180*-1,true)}}
+  if(B.drag==='bend'){const a=B.theta;if(S.settings.hints&&DIFF.c.hints)txt(c,Math.round(a)+'°',B.pivot.x-60,B.pivot.y-20,{s:22,w:900,c:'#fff',sh:1});if(Math.abs(a-90)<15&&plan.bends[B.i].ang===90){drawLevel(c,B.pivot.x-90,B.pivot.y+30,90,Math.PI/2-(a-90)*Math.PI/180*-1,true)}}
   if(B.done)B.drawResult(c,w,h);
   if(B.rollAnim>0){B.rollAnim-=dt*2;c.fillStyle=`rgba(255,255,255,${B.rollAnim*.3})`;c.fillRect(0,0,w,h);txt(c,'↻',w/2,h*.5,{s:80*(1-B.rollAnim)+20,c:`rgba(255,212,0,${B.rollAnim})`,w:900})}
   B.loupe=null},
@@ -1245,14 +1261,14 @@ function bendStep(plan,R,store){const B={title:'Bend',i:0,ref:'arrow',sB:null,th
    if(B.i>=plan.bends.length){B.done=true;SFX.good()}else{B.sB=null}R.ui();return}B.drag=null},
  finish(){R.next(B.score())},
  score(){if(B.bends.length<plan.bends.length)return{stars:0,fail:true,notes:['Finish all the bends first.']};const notes=[];let pen=0;const mk=store.marks,cm=plan.marks;
-  cm.forEach((c2,i)=>{const e=Math.abs((mk[i]??-99)-c2);if(e<=1/16+1e-6)notes.push(`<span class="ok">✓ Mark ${i+1}: ${fmtIn(mk[i])} (target ${fmtIn(c2)})</span>`);else{pen+=e<=1/4?.5:e<=1?1:2;notes.push(`<span class="bad">✗ Mark ${i+1}: ${mk[i]!=null?fmtIn(mk[i]):'missing'} (target ${fmtIn(c2)}, off ${fmtIn(e)})</span>`)}});
+  cm.forEach((c2,i)=>{const e=Math.abs((mk[i]??-99)-c2);if(e<=DIFF.tol(1/16,1/16)+1e-6)notes.push(`<span class="ok">✓ Mark ${i+1}: ${fmtIn(mk[i])} (target ${fmtIn(c2)})</span>`);else{pen+=e<=DIFF.tol(1/4)?.5:e<=DIFF.tol(1)?1:2;notes.push(`<span class="bad">✗ Mark ${i+1}: ${mk[i]!=null?fmtIn(mk[i]):'missing'} (target ${fmtIn(c2)}, off ${fmtIn(e)})</span>`)}});
   const eff=[];plan.bends.forEach((pb,i)=>{const b=B.bends[i];if(!b)return;const arrowPos=b.arrowS;const effPos=arrowPos+REF_OFF[pb.ref];eff.push(effPos);if(b.ref!==pb.ref){pen+=1;notes.push(`<span class="bad">✗ Bend ${i+1}: used the ${REF_NAME[b.ref]}; this bend calls for the ${REF_NAME[pb.ref]}.</span>`)}
-   const ae=Math.abs(b.ang-pb.ang);if(ae<=2)notes.push(`<span class="ok">✓ Bend ${i+1}: ${Math.round(b.ang)}° (target ${pb.ang}°)</span>`);else{pen+=ae<=5?.5:1;notes.push(`<span class="bad">✗ Bend ${i+1}: ${Math.round(b.ang)}° (target ${pb.ang}°). Remember ~1½° springback.</span>`)}});
+   const ae=Math.abs(b.ang-pb.ang);if(ae<=DIFF.tol(2))notes.push(`<span class="ok">✓ Bend ${i+1}: ${Math.round(b.ang)}° (target ${pb.ang}°)</span>`);else{pen+=ae<=DIFF.tol(5)?.5:1;notes.push(`<span class="bad">✗ Bend ${i+1}: ${Math.round(b.ang)}° (target ${pb.ang}°). Remember ~1½° springback.</span>`)}});
   let result='';const sin=d=>Math.sin(d*Math.PI/180);
-  if(plan.kind==='stub'){const b=B.bends[0];const H=b.arrowS-REF_OFF[b.ref]+REF_OFF[b.ref]-0+(T.deduct['½']);const Hs=b.arrowS+T.deduct['½'];const err=Math.abs(Hs-plan.h);result=`Stub height: <b>${fmtIn(Hs)}</b> (target ${plan.h}″)`;if(err>1/8)pen+=err<=1/4?.5:err<=1?1:2;}
-  if(plan.kind==='offset'){const [b1,b2]=B.bends;const rolledOK=b2&&b2.rolled!==b1.rolled;if(!rolledOK){pen+=2;notes.push('<span class="bad">✗ You didn\'t roll the pipe 180° between bends, so you made a double kick, not an offset.</span>')}const dd=Math.abs(b2.arrowS-b1.arrowS)*sin((b1.ang+b2.ang)/2);const err=Math.abs(dd-plan.d);result=`Offset depth ≈ <b>${fmtIn(dd)}</b> (target ${plan.d}″)${Math.abs(b1.ang-b2.ang)>3?' · ends not parallel (dog-leg)':''}`;if(err>1/4)pen+=err<=1/2?.5:1}
+  if(plan.kind==='stub'){const b=B.bends[0];const H=b.arrowS-REF_OFF[b.ref]+REF_OFF[b.ref]-0+(T.deduct['½']);const Hs=b.arrowS+T.deduct['½'];const err=Math.abs(Hs-plan.h);result=`Stub height: <b>${fmtIn(Hs)}</b> (target ${plan.h}″)`;if(err>DIFF.tol(1/8))pen+=err<=DIFF.tol(1/4)?.5:err<=DIFF.tol(1)?1:2;}
+  if(plan.kind==='offset'){const [b1,b2]=B.bends;const rolledOK=b2&&b2.rolled!==b1.rolled;if(!rolledOK){pen+=2;notes.push('<span class="bad">✗ You didn\'t roll the pipe 180° between bends, so you made a double kick, not an offset.</span>')}const dd=Math.abs(b2.arrowS-b1.arrowS)*sin((b1.ang+b2.ang)/2);const err=Math.abs(dd-plan.d);result=`Offset depth ≈ <b>${fmtIn(dd)}</b> (target ${plan.d}″)${Math.abs(b1.ang-b2.ang)>3?' · ends not parallel (dog-leg)':''}`;if(err>DIFF.tol(1/4))pen+=err<=DIFF.tol(1/2)?.5:1}
   if(plan.kind==='saddle'){const c=B.bends[0],o1=B.bends[1],o2=B.bends[2];const rolledOK=o1.rolled!==c.rolled&&o2.rolled===o1.rolled;if(!rolledOK){pen+=1.5;notes.push('<span class="bad">✗ Outer bends must go the opposite way from the center bend (roll 180° after the center bend).</span>')}const ce=c.arrowS+REF_OFF[c.ref]-REF_OFF.notch+REF_OFF.notch;const cpos=c.arrowS+REF_OFF[c.ref];const dd=((Math.abs(cpos-o1.arrowS)+Math.abs(o2.arrowS-cpos))/2)*sin((o1.ang+o2.ang)/2);result=`Saddle depth ≈ <b>${fmtIn(dd)}</b> (target ≈ ${plan.d}″), centered at ${fmtIn(cpos)} from the end`;}
-  if(plan.kind==='b2b'){const b1=B.bends[0],b2=B.bends[1];const H=b1.arrowS+T.deduct['½'];const L2=b2.arrowS+REF_OFF.star;result=`Stub: <b>${fmtIn(H)}</b> (target ${plan.h}″) · back-to-back: <b>${fmtIn(L2)}</b> (target ${plan.L}″)`;const e=Math.abs(H-plan.h)+Math.abs(L2-plan.L);if(e>1/4)pen+=e<=1?1:2;if(b2.rolled!==b1.rolled){pen+=1;notes.push('<span class="bad">✗ The second 90 went the wrong way (pipe was rolled): that makes an S, not a U.</span>')}}
+  if(plan.kind==='b2b'){const b1=B.bends[0],b2=B.bends[1];const H=b1.arrowS+T.deduct['½'];const L2=b2.arrowS+REF_OFF.star;result=`Stub: <b>${fmtIn(H)}</b> (target ${plan.h}″) · back-to-back: <b>${fmtIn(L2)}</b> (target ${plan.L}″)`;const e=Math.abs(H-plan.h)+Math.abs(L2-plan.L);if(e>DIFF.tol(1/4))pen+=e<=DIFF.tol(1)?1:2;if(b2.rolled!==b1.rolled){pen+=1;notes.push('<span class="bad">✗ The second 90 went the wrong way (pipe was rolled): that makes an S, not a U.</span>')}}
   notes.unshift('📐 '+result);notes.push('<span class="muted">How: '+plan.why+'</span>');const stars=pen<=.5?3:pen<=1.5?2:pen<=3?1:0;B.res={stars:Math.max(stars,0),notes,fail:stars===0};return B.res},
  drawResult(c,w,h){const r=B.res||B.score();c.fillStyle='rgba(10,18,30,.82)';rr(c,10,10,w-20,64,12);c.fill();const tmp=document.createElement('div');tmp.innerHTML=r.notes[0];txt(c,tmp.textContent,w/2,30,{s:15,w:900,c:'#ffd400'});txt(c,'★'.repeat(r.stars)+'☆'.repeat(3-r.stars),w/2,56,{s:22,c:'#ffd400'});
   // tape on stub for 90s
@@ -1369,7 +1385,7 @@ class PanelJob{
   const stars=nErr===0?3:nErr<=1?2:nErr<=3?1:0;return{stars:Math.max(1,stars),notes}}
 }
 function panelScene(def,R){const J=new PanelJob(def,R);const sc={showMe(){RUN.used=1;msgBox('💡 Breaker cheat sheet',(def.circuits||[]).map(c=>`<div style=margin:6px_0><b>${CIRCS[c].n}</b><br><span class=muted>${CIRCS[c].why||''}</span></div>`.replace('margin:6px_0','margin:6px 0')).join('')+(def.mode==='sub'?'<p><b>Subpanel:</b> remove the bonding screw, install a ground bar, neutrals on the isolated bar, grounds on the ground bar (250.24(A)(5), 250.142(B)).</p>':def.mode==='service'?'<p><b>Service:</b> install the main bonding jumper/screw (250.24(B), 250.28); GEC sized from Table 250.66.</p>':''))},title:def.title,J,instr(){const ct=J.cur;if(!ct)return'<b>All landed!</b> Breakers on. Tap <b>Finish</b> for the inspection.';if(ct.k!=='circ')return ct.txt;const st=J.stage(ct);return st==='brk'?`Pick the right breaker for this circuit and drag it into an open slot. <b>Blue</b> = AFCI, <b>red</b> = GFCI, <b>purple</b> = dual-function.`:st==='n'?'Drag the <b>white</b> neutral: to the neutral bar, or to the breaker\'s neutral terminal (the white dot) if it\'s an AFCI/GFCI.':'Drag the <b>bare</b> ground to the ground bar'+(J.mode==='sub'?' (NOT the neutral bar!).':'.')},
- buttons(){return J.cur?[{t:'? Hint',c:'gh',f:()=>{const ct=J.cur;msgBox('Hint',ct.k==='circ'?CIRCS[ct.cid].why:'Main bonding jumper goes ONLY in the service equipment. Subpanels keep neutral and ground separate.')}}]:[{t:'✓ Finish',c:'g',f:()=>{const g=J.grade();SFX.great();R.next(g)}}]},
+ buttons(){return J.cur?[{t:'? Hint',c:'gh',f:()=>DIFF.payHint(()=>{const ct=J.cur;msgBox('Hint',ct.k==='circ'?CIRCS[ct.cid].why:'Main bonding jumper goes ONLY in the service equipment. Subpanels keep neutral and ground separate.')})}]:[{t:'✓ Finish',c:'g',f:()=>{const g=J.grade();SFX.great();R.next(g)}}]},
  draw:(c,w,h,dt)=>J.draw(c,w,h,dt),down:p=>J.down(p),move:p=>J.move(p),up:p=>J.up(p),get loupe(){return J.loupe}};return sc}
 
 /* ================= TROUBLESHOOTING: meter, NCV, plug tester ================= */
@@ -1428,7 +1444,7 @@ function troubleScene2(def,R){const fault=def.fault||pick(def.faults||Object.key
   else if(TS.drag){const pr=TS.probes[TS.drag];pr.x=p.x+TS.grabOff.x;pr.y=p.y+TS.grabOff.y;const s=Object.values(TS.slots).find(s=>dist(pr.x,pr.y,s.x,s.y)<16);if(s){pr.x=s.x;pr.y=s.y}}},
  up(){if(TS.drag==='ncv'){TS.reads++;R.ui()}TS.drag=null},
  diagnose(){const opts=shuffle([fault,...shuffle(Object.keys(FAULTS).filter(k=>k!==fault)).slice(0,3)]);msgBox('What\'s the problem?','Pick your diagnosis:',opts.map(k=>({t:FAULTS[k].d,f:()=>TS.answer(k)})).concat([{t:'Keep testing',c:'gh'}]))},
- answer(k){if(k===fault){TS.solved=true;SFX.great();sparks(TS.W/2,TS.topH*.7,40,'#7dffa4');const stars=TS.tries?1:TS.reads<=4?3:TS.reads<=8?2:1;
+ answer(k){if(k===fault){TS.solved=true;SFX.great();sparks(TS.W/2,TS.topH*.7,40,'#7dffa4');const stars=TS.tries>(DIFF.is('nov')?1:0)?1:TS.reads<=4?3:TS.reads<=8?2:1;
    const why={tripGF:'Every outlet read 0 V H–N and H–G, the NCV stayed quiet, and the GFCI\'s trip light was on. A GFCI at R1 protects R2–R4 from its LOAD side.',openN:'R3–R4 had 120 V hot-to-ground but ~0 V hot-to-neutral, and the NCV still beeped. Classic open neutral (beware: the neutral can be energized through a load).',openH:'R1–R2 normal; R3–R4 read 0 V everywhere and the NCV was silent. The hot is broken between R2 and R3.',revPol:'At R3, the wide (neutral) slot read 120 V to ground and the short slot read 0. Hot and neutral are swapped.',openG:'At R4, H–N = 120 V but H–G = 0 and N–G = 0. The ground path is open.'}[fault];
    TS.res={stars,notes:[`<span class="ok">✓ Diagnosis: ${F.d}</span>`,`${TS.reads} readings taken.`,why,'Fix: '+F.fix]};R.ui()}
   else{TS.tries++;SFX.bad();hap([40,40,40]);msgBox('Not quite','That diagnosis doesn\'t match the readings. Think about which readings are 120 V, which are 0, and where along R1→R4 things change.',[{t:'Keep testing'}])}}
@@ -1485,8 +1501,8 @@ function floatT(c,w,h,t){['Ω','A','V','kVA','%','in³'].forEach((s,i)=>{const x
 function rand16(a,b){return Math.round(rnd(a,b)*16)/16}
 function tapeMarkScene(R,o={}){const v=o.v||rand16(o.min||2,o.max||40);const M=new MeasureScene({tool:o.tool||'tape',work:o.work||'board',len:96,sc:o.sc||56});let done=false,res=null;
  const sc={title:'Mark it: '+fmtIn(v),M,instr(){return done?res.msg:`Make a mark at <b style="font-size:1.25em">${o.ft?fmtFtIn(v):fmtIn(v)}</b> from the ${M.work==='pipe'?'pipe':'board'} end. ${M.tool==='tape'?'Pull the tape out, then drag':'Drag'} the marker. Use ◀ ▶ for 1/16″ nudges.`},
- buttons(){if(done)return[{t:'Next ›',c:'y',f:()=>R.next(res)}];return[{t:'◀',c:'gh sm',f:()=>M.nudge(-1/16)},{t:'▶',c:'gh sm',f:()=>M.nudge(1/16)},{t:'🔍−',c:'gh sm',f:()=>M.zoom(.7)},{t:'🔍+',c:'gh sm',f:()=>M.zoom(1.4)},{t:'💡 Show me',c:'gh sm',f:()=>{M.indicator=v;M.panX=v-M.W/2/M.sc;R.used=1;toast('The red line is the target. Count the ticks from the last inch.')}},{t:'✏️ Mark',c:'y',f:()=>{if(!M.doMark())return;const e=Math.abs(M.marks[0]-v);const s=e<=1/32+1e-6?3:e<=1/8+1e-6?2:e<=1/4+1e-6?1:0;done=true;M.indicator=v;
-   res={stars:R.used?Math.min(s,2):s,msg:s>=3?'🎯 Dead on! Within 1/32″.':s?`Off by ${fmtIn(e)}. Target was ${fmtIn(v)}.`:`Off by ${fmtIn(e)}. The red line shows ${fmtIn(v)}.`,notes:[`${fmtIn(v)}: marked ${fmtIn(M.marks[0])} (${e<1/32?'perfect':'off '+fmtIn(e)})`]};R.used=0;
+ buttons(){if(done)return[{t:'Next ›',c:'y',f:()=>R.next(res)}];return[{t:'◀',c:'gh sm',f:()=>M.nudge(-1/16)},{t:'▶',c:'gh sm',f:()=>M.nudge(1/16)},{t:'🔍−',c:'gh sm',f:()=>M.zoom(.7)},{t:'🔍+',c:'gh sm',f:()=>M.zoom(1.4)},{t:'💡 Show me',c:'gh sm',f:()=>DIFF.payHint(()=>{M.indicator=v;M.panX=v-M.W/2/M.sc;R.used=1;toast('The red line is the target. Count the ticks from the last inch.')})},{t:'✏️ Mark',c:'y',f:()=>{if(!M.doMark())return;const e=Math.abs(M.marks[0]-v);const s=e<=DIFF.tol(1/32,1/32)+1e-6?3:e<=DIFF.tol(1/8)+1e-6?2:e<=DIFF.tol(1/4)+1e-6?1:0;const freeU=R.used&&DIFF.freeUse(R);done=true;M.indicator=v;
+   res={stars:R.used&&!freeU?Math.min(s,2):s,msg:s>=3?'🎯 Dead on! Within '+fmtIn(DIFF.tol(1/32,1/32))+'.':s?`Off by ${fmtIn(e)}. Target was ${fmtIn(v)}.`:`Off by ${fmtIn(e)}. The red line shows ${fmtIn(v)}.`,notes:[`${fmtIn(v)}: marked ${fmtIn(M.marks[0])} (${e<1/32?'perfect':'off '+fmtIn(e)})`]};R.used=0;
    s?SFX.good():SFX.bad();if(s===3){floatText(M.X(v),M.yEdge-60,'PERFECT!','#ffd400');sparks(M.X(v),M.yEdge,26,'#ffd400')}R.ui()}}]},
  draw:(c,w,h,dt)=>M.draw(c,w,h,dt),down:p=>{if(!done)M.down(p)},move:p=>M.move(p),up:p=>M.up(p),get loupe(){return M.loupe}};return sc}
 function tapeReadScene(R,o={}){const v=o.v||rand16(o.min||1,o.max||60);const M=new MeasureScene({tool:o.tool||'tape',work:'board',len:120,sc:o.sc||56,readOnly:true,ext:v+14,indicator:v});let done=false,res=null,first=true;
@@ -1659,7 +1675,7 @@ function diagramScene(def,R){const st={wires:[],sel:null,drag:null,tries:0,ok:fa
   const inNet=new Set([].concat(...def.nets));def.nodes.forEach(n=>{if(!inNet.has(n.id)&&!n.opt&&st.wires.some(w=>w.a===n.id||w.b===n.id))iss.push('✋ '+n.l+' should not be connected here.')});
   const u=[...new Set(iss)];
   if(!u.length){st.ok=true;st.stars=st.tries===0?3:st.tries===1?2:1;SFX.great();hap([20,40,60]);const cx=ox+DW*s/2,cy=oy+DH*s*.4;sparks(cx,cy,40,'#7dff9a');floatText(cx,cy,'WIRED RIGHT! ⚡','#7dff9a');def.onOk&&def.onOk(st);RUN.ui()}
-  else{st.tries++;st.shake=.45;SFX.bad();hap([30,40,30]);msgBox('⚠️ Not to code yet',u.slice(0,4).map(x=>'<div style="margin:6px 0">'+x+'</div>').join('')+(u.length>4?'<div class=muted>…and '+(u.length-4)+' more</div>':'')+(def.hint?'<div class=muted style="margin-top:8px">💡 '+def.hint+'</div>':''),[{t:'Keep wiring',c:'y'}])}};
+  else{st.tries++;st.shake=.45;SFX.bad();hap([30,40,30]);msgBox('⚠️ Not to code yet',u.slice(0,4).map(x=>'<div style="margin:6px 0">'+x+'</div>').join('')+(u.length>4?'<div class=muted>…and '+(u.length-4)+' more</div>':'')+(def.hint&&DIFF.c.hints?'<div class=muted style="margin-top:8px">💡 '+def.hint+'</div>':''),[{t:'Keep wiring',c:'y'}])}};
  const sc={title:def.title,
   instr:()=>st.ok?(def.simInstr||'Wired correctly! Try the buttons, then tap <b>Finish</b>.'):def.instr+' <span class=muted>Drag terminal → terminal (or tap two). Tap a wire to remove it.</span>',
   tabs:()=>st.ok?[]:[{t:'Auto',k:null},{t:'⚫',k:'k'},{t:'🔴',k:'r'},{t:'⚪',k:'w'},{t:'🟢',k:'g'},{t:'🔵',k:'b'},{t:'🟠',k:'o'}].map(o=>({t:o.t,on:st.col===o.k,f:()=>{st.col=o.k;RUN.ui()}})),
@@ -1691,7 +1707,7 @@ function diagramScene(def,R){const st={wires:[],sel:null,drag:null,tries:0,ok:fa
 function pickScene(def,R){const st={i:0,miss:0,t:0,vals:{},flash:0,shake:0};let opts=null;const cur=()=>def.steps[st.i];const shuf=()=>{opts=cur()?shuffle(cur().o.map((t,k)=>({t,k}))):null};shuf();
  const sc={title:def.title,st,
   instr:()=>st.i<def.steps.length?`<b>${st.i+1}/${def.steps.length}</b> · ${cur().q}`:(def.done||'All sized right! Tap <b>Finish</b>.'),
-  buttons:()=>st.i<def.steps.length?opts.map(o=>({t:o.t,c:'gh',f:()=>{const s=cur();if(o.k===0){SFX.good();hap(15);st.vals[st.i]=o.t;st.flash=1;const cv=$('#jc').getBoundingClientRect();floatText(cv.width/2,cv.height*.35,'✔ '+o.t,'#7dff9a');sparks(cv.width/2,cv.height*.35,18,'#7dff9a');toast('✔ '+s.why,'good');st.i++;shuf();if(st.i>=def.steps.length){SFX.great();def.onDone&&def.onDone(st)}RUN.ui()}else{SFX.bad();hap([30,30]);st.miss++;st.shake=.4;toast('✘ Not '+o.t+'. '+(s.hint||'Try again.'),'bad')}}}))
+  buttons:()=>st.i<def.steps.length?opts.map(o=>({t:o.t,c:'gh',f:()=>{const s=cur();if(o.k===0){SFX.good();hap(15);st.vals[st.i]=o.t;st.flash=1;const cv=$('#jc').getBoundingClientRect();floatText(cv.width/2,cv.height*.35,'✔ '+o.t,'#7dff9a');sparks(cv.width/2,cv.height*.35,18,'#7dff9a');toast('✔ '+s.why,'good');st.i++;shuf();if(st.i>=def.steps.length){SFX.great();def.onDone&&def.onDone(st)}RUN.ui()}else{SFX.bad();hap([30,30]);st.miss++;st.shake=.4;toast('✘ Not '+o.t+'. '+(DIFF.c.hints&&s.hint||'Try again.'),'bad')}}}))
    :[{t:'Finish ›',c:'y',f:()=>R.next({stars:st.miss===0?3:st.miss<=2?2:1,notes:[def.title+': '+(st.miss?st.miss+' wrong pick(s)':'every pick right the first time')]})}],
   draw(c,w,h,dt){st.t+=dt;st.flash=Math.max(0,st.flash-dt*1.5);st.shake=Math.max(0,st.shake-dt);c.save();if(st.shake)c.translate(Math.sin(st.t*60)*st.shake*10,0);def.art(c,w,h,st,st.t);c.restore();
    const n=def.steps.length,cw=Math.min(34,(w-20)/n);for(let k=0;k<n;k++){const x=w/2+(k-(n-1)/2)*(cw+6);c.fillStyle=k<st.i?'#3ccf6e':k===st.i?'#ffd400':'rgba(255,255,255,.25)';rr(c,x-cw/2,h-14,cw,8,4);c.fill()}
@@ -2142,7 +2158,7 @@ function initUI(){applyText();buildCalc();bindScratch();bindMap();
  $('#calcBtn').onclick=()=>{$('#calc').classList.toggle('on');SFX.tap()};$('#scrBtn').onclick=()=>{const s=$('#scratch');s.classList.toggle('on');$('#scrClr').style.display=s.classList.contains('on')?'':'none';sizeScratch();SFX.tap()};$('#scrClr').onclick=()=>{const cv=$('#scv');cv.getContext('2d').clearRect(0,0,cv.width,cv.height)};
  $('#lesNext').onclick=()=>{SFX.tap();if(LES.i<LES.cards.length-1){LES.i++;renderLesson()}else closeLesson(true)};$('#lesPrev').onclick=()=>{if(LES.i){LES.i--;renderLesson()}};$('#lesClose').onclick=()=>closeLesson(false);$('#lesShow').onclick=()=>{SFX.tap();const c=LES.cards[LES.i];if(c.show)playLessonDemo(c.show)};
  $('#jobBack').onclick=()=>msgBox('Leave this job?','Progress on this job will be lost.',[{t:'Stay',c:'y'},{t:'Leave',c:'r',f:()=>{cancelAnimationFrame(RUN.raf);RUN.raf=0;show(RUN.meta&&RUN.meta.levelIdx!=null?'sites':'home')}}]);
- $('#jobHelp').onclick=()=>{SFX.tap();const m=RUN.meta||{};const cards=(LESSON[m.lesson]||[]).slice();const sc=RUN.sc;if(sc&&sc.J&&sc.J.def&&sc.J.def.hint)cards.unshift({h:'Hint for this job',b:sc.J.def.hint});openLesson(cards.length?cards:[{h:'How this works',b:'Follow the yellow instructions at the top. Drag with a finger or S Pen; the loupe magnifies while you drag.'}],{stage:'Why?',title:m.title})};
+ $('#jobHelp').onclick=()=>{SFX.tap();const m=RUN.meta||{};const cards=(LESSON[m.lesson]||[]).slice();const sc=RUN.sc;if(sc&&sc.J&&sc.J.def&&sc.J.def.hint&&DIFF.c.hints)cards.unshift({h:'Hint for this job',b:sc.J.def.hint});openLesson(cards.length?cards:[{h:'How this works',b:'Follow the yellow instructions at the top. Drag with a finger or S Pen; the loupe magnifies while you drag.'}],{stage:'Why?',title:m.title})};
  $('#jobShow').onclick=()=>{SFX.tap();const sc=RUN.sc;if(sc&&sc.showMe)sc.showMe();else{const L=LESSON[(RUN.meta||{}).lesson]||[];const c=L.find(x=>x.show);if(c)openLesson([c],{stage:'Show me'});else toast('Follow the steps at the top. Tap 📖 for the lesson.')}};
  $('#resRetry').onclick=()=>{$('#resOv').classList.remove('on');const m=LAST_META;if(m&&m.levelIdx!=null)startLevel(m.levelIdx);else show('home')};
  $('#resNext').onclick=()=>{$('#resOv').classList.remove('on');const m=LAST_META;if(m&&m.levelIdx!=null){show('sites');const ni=m.levelIdx+1;if(ni<LEVELS.length&&unlocked(ni))setTimeout(()=>{const n=MAP.nodes.find(x=>x.i===ni);if(n){const h=$('#mapCv').getBoundingClientRect().height;MAP.target=clamp(n.y-h*.45,0,Math.max(0,MAP.H-h));setTimeout(()=>{MAP.walk={from:m.levelIdx,to:ni,t:0,cb:()=>{const y=h-n.y+MAP.scroll;sparks(n.x,y,40,'#ffd23a');SFX.level?SFX.level():SFX.great();floatText(n.x,y-50,'UNLOCKED!','#ffd400')}}},600)}},300)}else show('home')};
@@ -3230,6 +3246,104 @@ ART.toolIcon=function(c,it,m,k){const b=BRANDS[it.tier],t=it.tier,A=b.a,D=b.d,G=
  else if(!quiet&&!STORE_FRESH()&&!(S.look&&S.look.setup)&&!S.lookAsked){S.lookAsked=1;save();setTimeout(()=>msgBox('New: character creator','Pick your face, hair, beard and body, and choose an outfit.',[{t:'Later',c:'gh'},{t:'✏️ Create',c:'y',f:()=>CAREER.openCreator(false)}]),900)}})();
 function STORE_FRESH(){return typeof STORE_INFO!=='undefined'&&STORE_INFO.fresh}
 
+/* ================= ROUND 5: DIFFICULTY (Novice < Apprentice < Knowledgeable) =================
+ Mechanics read DIFF.c live. Pay uses the LOWEST tier multiplier active during a run, so switching mid-job can't farm the Knowledgeable bonus.
+ Question difficulty tags (q.d 1–3) come from a heuristic (⚑ automatic, not hand-reviewed): multi-step math, several numbers, NOT/EXCEPT wording,
+ code-lookup wording and topic weight, ranked within each topic so every topic keeps easy, medium and hard items. */
+(function tagQuestions(){
+ const hard=/Load Calcs|Voltage Drop|Motors|Motor Controls|3-Phase|Transformers|Conduit Fill|Ampacity|Services|Solar PV/,easy=/Ohm|Devices & Wiring|Receptacles|GFCI|Branch Circuits|Clearances|Conduit Bending|MN Law|NEC Navigation|Emergency|Box Fill/;
+ const score=q=>{const t=q.q,ex=String(q.e||'');const nums=(t.match(/\d[\d,.]*/g)||[]).length,ops=(ex.match(/[×÷√²]|\s[+−]\s/g)||[]).length,eqs=(ex.match(/=/g)||[]).length;let s=0;
+  if(ops>=3||eqs>=2)s+=2;else if(ops>=1)s+=1;if(nums>=3)s+=1;if(hard.test(q.t))s+=.5;if(easy.test(q.t))s-=.5;
+  if(/\bNOT\b|\bEXCEPT\b|all of the following|which (one )?is (not|false)|least|most restrictive/i.test(t))s+=1;if(/[Ww]hich (section|article|table)|[Ww]here in the NEC|found in|[Uu]nder the \d{4} NEC/.test(t))s+=1;
+  if(q.rv)s+=.5;if(t.length>140)s+=.5;if(t.length<70&&!ops)s-=.5;return s+t.length/1000};
+ const by={};QB.forEach(q=>{q._s=score(q);(by[q.t]=by[q.t]||[]).push(q)});
+ Object.values(by).forEach(a=>{a.sort((x,y)=>x._s-y._s);a.forEach((q,k)=>{const r=k/a.length;q.d=r<.36?1:r>=.74?3:2;if(q._s>=3&&q.d<2)q.d=2;delete q._s})});
+})();
+DIFF.GEN_D={ohm:1,boxmax:1,boxfill:2,cfill:2,egc:2,stub:2,offset:2,vd:3,derate:3,motor:3,load:3};
+{const _g=genQ;genQ=function(key){const g=_g(key);const k=String(g.id||'').replace('g_','');g.d=DIFF.GEN_D[k]||2;return g}}
+/* Near-miss distractors for generated calcs on Knowledgeable */
+{const _mk=mkOpts;mkOpts=function(correct,fmt,spread){if(!DIFF.c.near)return _mk(correct,fmt,spread);const c0=fmt(correct);const intLike=Number.isInteger(correct)&&!/\./.test(c0);
+  const near=()=>{let v=correct+(spread()-correct)*.4;if(intLike){v=Math.round(v);if(v===correct)v+=Math.random()<.5?-1:1}return v};
+  const set=new Set([c0]),o=[c0];let g=0;while(o.length<4&&g++<40){const v=near(),s=fmt(v);if(v>0&&!set.has(s)){set.add(s);o.push(s)}}
+  if(o.length<4){_mk(correct,fmt,spread).slice(1).forEach(s=>{if(o.length<4&&!set.has(s)){set.add(s);o.push(s)}})}return o}}
+/* Weighted ordering: Efraimidis–Spirakis keys, so every question can still appear; tiers only tilt the odds. */
+DIFF.wt=function(q){return this.c.w[(q.d||2)-1]};
+DIFF.order=function(pool,missBoost){return pool.map(q=>[Math.pow(Math.random(),1/this.wt(q))+(missBoost?Math.min(3,S.missed[q.id]||0)*.08:0),q]).sort((a,b)=>b[0]-a[0]).map(x=>x[1])};
+pickQs=function(topics,n,gens=[]){const pool=DIFF.order(QB.filter(q=>topics.includes(q.t)),true);const out=pool.slice(0,Math.max(0,n-gens.length));gens.forEach(g=>out.push(genQ(g)));return shuffle(out).slice(0,n)};
+examSet=function(n){const tot=Object.values(EXAM_W).reduce((a,b)=>a+b,0);const out=[];const used=new Set();Object.entries(EXAM_W).forEach(([t,wt])=>{let k=Math.round(wt*n/tot);if(!k&&Math.random()<wt*n/tot)k=1;const g=EXAM_GEN[t]?Math.round(k*.4):0;
+  const pool=DIFF.order(QB.filter(q=>q.t===t&&!used.has(q.id))).reverse();for(let i=0;i<k-g&&pool.length;i++){const q=pool.pop();used.add(q.id);out.push(q)}for(let i=0;i<g;i++){const q=genQ(pick(EXAM_GEN[t]));q.t=q.t||t;out.push(q)}});
+ const rest=DIFF.order(QB.filter(q=>!used.has(q.id))).reverse();while(out.length<n&&rest.length)out.push(rest.pop());return shuffle(out).slice(0,n)};
+/* ---------- paid hints on Knowledgeable ---------- */
+DIFF.payHint=function(fn){const c=this.c.hintCost;if(!c){fn();return}const w=S.wallet||0;
+ msgBox('🧠 Foreman help: '+money(c),`On <b>Knowledgeable</b>, help costs <b>${money(c)}</b>, and using Show me still caps this step at 2★.<div class=muted style="margin-top:6px">Wallet: ${money(w)}</div>`,
+  w>=c?[{t:'No thanks',c:'gh'},{t:'Pay '+money(c),c:'y',f:()=>{S.wallet-=c;save();SFX.coin&&SFX.coin();toast('−'+money(c)+' for the foreman\'s help');fn()}}]:[{t:'Can\'t afford it',c:'gh'}])};
+{const el=$('#jobShow'),o=el.onclick;el.onclick=function(ev){DIFF.payHint(()=>o.call(el,ev))}}
+/* ---------- runs: record tier, Novice free Show me, pay multiplier ---------- */
+{const _st=RUN.start;RUN.start=function(sc,meta){this._novFree=0;if(meta){meta.diff=DIFF.id();meta.diffPay=Math.min(meta.diffPay!=null?meta.diffPay:9,DIFF.c.pay)}return _st.apply(this,arguments)}}
+{const _n=RUN.next;RUN.next=function(res){if(res&&this.used&&DIFF.freeUse(this)){(res.notes=res.notes||[]).push('🌱 Novice: your first Show me in a job is free (no star cap).');this.used=0}return _n.apply(this,arguments)}}
+{const _p=GEAR.payout;GEAR.payout=function(pay,meta,notes){let p=_p.apply(this,arguments);const m=meta&&meta.diffPay!=null?meta.diffPay:DIFF.c.pay;if(p>0&&m!==1){const np=Math.round(p*m),d=np-p;const T=DIFF.T[DIFF.ORDER.find(k=>DIFF.T[k].pay===m)]||DIFF.c;notes.push(`${T.e} ${T.n} pay ×${m}: ${d>=0?'+':'−'}${money(Math.abs(d))}`);p=np}return p}}
+/* ---------- quizzes ---------- */
+{const _o=QZ.open;QZ.open=function(qs,mode,cb,opts={}){this.tried=qs.map(()=>null);if(mode==='exam'&&opts.time)opts=Object.assign({},opts,{time:Math.round(opts.time*DIFF.c.time)});return _o.call(this,qs,mode,cb,opts)}}
+DIFF.setup=function(q){/* worked setup with the numbers plugged in, stopping before the answer */const e=String(q.e||'').replace(/<br>/g,' ');const parts=e.split(/(?<=\.)\s+/);let acc=[];
+ for(const p of parts){const i=p.indexOf('=');if(i>=0&&/[×÷+−√²]/.test(p.slice(0,i))){acc.push(p.slice(0,i).trim()+' = <b>?</b>');return acc.join(' ')}acc.push(p)}return ''};
+{const _r=QZ.render;QZ.render=function(){_r.call(this);const q=this.qs[this.i],a=this.ans[this.i],tr=this.tried&&this.tried[this.i];const D=DIFF.c;
+ $('#qTopic').textContent=$('#qTopic').textContent+' · '+D.e+' '+D.n+(q.d?' · '+'●'.repeat(q.d)+'○'.repeat(3-q.d):'');
+ let box=$('#qHelp');if(!box){box=document.createElement('div');box.id='qHelp';$('#qOpts').before(box)}box.innerHTML='';box.className='';
+ if(this.exam||a!=null||!D.upfront)return;
+ if(tr!=null){const btn=$('#qOpts').children[this.ord[this.i].indexOf(tr)];if(btn){btn.classList.add('wrong','tried');btn.disabled=true}}
+ const L=LESSON[TOPIC_WHY[q.t]]||[];const setup=q.gen?DIFF.setup(q):'';
+ box.className='qhelp';box.innerHTML=(tr!=null?`<div class="qh-try">❌ Not quite. Try again. One option is crossed out.</div>`:'')+
+  (q.gen?`<div>🧮 <b>Formula:</b> ${q.r}</div>${setup?`<div class="qh-set">Set it up: ${setup}</div>`:''}`:`<div>💡 <b>Hint:</b> look in ${/^(\d|Table|Art|Ch|Annex)/.test(q.r)?'NEC ':''}<b>${q.r}</b>.</div>`)+
+  (L.length?`<button class="qh-why" id="qhWhy">❓ Explain it first</button><div id="qhWhyBox"></div>`:'');
+ const w=$('#qhWhy');if(w)w.onclick=()=>{SFX.tap();$('#qhWhyBox').innerHTML=`<div class="qh-card"><b>${L[0].h}</b><br>${L[0].b}</div>`;w.remove()}}}
+{const _pk=QZ.pick;QZ.pick=function(oi){const q=this.qs[this.i];if(!this.exam&&this.ans[this.i]==null&&DIFF.c.retry&&this.tried){
+  if(this.tried[this.i]==null&&oi!==0){this.tried[this.i]=oi;recTopic(q.t,false);S.missed[q.id]=(S.missed[q.id]||0)+1;save();SFX.bad();hap([40,40,40]);this.render();return}
+  if(this.tried[this.i]===oi)return;
+  if(this.tried[this.i]!=null&&oi===0){const r=_pk.call(this,oi);S.missed[q.id]=(S.missed[q.id]||0)+1;save();return r}}
+ return _pk.call(this,oi)}}
+/* ---------- Novice guides: next wiring step + bending formulas ---------- */
+{const _wd=WireJob.prototype.draw;WireJob.prototype.draw=function(c,w,h,dt){const r=_wd.apply(this,arguments);try{if(DIFF.c.guide&&S.settings.hints&&!this.demo&&!this.energized)DIFF.wireGuide(this,c)}catch(e){}return r}}
+DIFF.wireGuide=function(J,c){const key=Object.keys(WJ).find(k=>WJ[k]===J.def);const sol=key&&WJ[key].sol;if(!sol||!J.box)return;const bid=J.box.id;
+ for(const s of sol){if(s[0]==='PT'||s[0]==='TAB')continue;if(s[0]==='REID'){const e=J.ends.find(e=>e.id===s[1]);if(e&&e.box===bid&&!e.reid){this.ring(c,J.endPos(e),'Re-identify (tape it)');return}continue}
+  const e=J.ends.find(e=>e.id===s[0]);if(!e||e.box!==bid||e.att||e.fix)continue;const t=J.terms[s[1]]||J.nuts.find(n=>n.id===s[1]);if(!t)continue;const p=J.endPos(e);
+  const k=(Math.sin(performance.now()/250)+1)/2;c.save();c.setLineDash([7,6]);c.lineWidth=3;c.strokeStyle=`rgba(80,255,140,${.45+.4*k})`;c.beginPath();c.moveTo(p.x,p.y);c.lineTo(t.x,t.y);c.stroke();c.restore();
+  this.ring(c,p,'');this.ring(c,t,'🌱 Next');return}};
+DIFF.ring=function(c,p,lab){if(!p)return;const k=(Math.sin(performance.now()/250)+1)/2;c.save();c.strokeStyle='#4dff8a';c.lineWidth=3;c.globalAlpha=.55+.45*k;c.beginPath();c.arc(p.x,p.y,14+5*k,0,7);c.stroke();c.restore();if(lab)txt(c,lab,p.x,p.y-26,{s:13,w:900,c:'#4dff8a',sh:1})};
+{const _bs=bendScenes;bendScenes=function(kind,o,R){const sc=_bs.apply(this,arguments);const plan=bendPlan(kind,o||{});
+ sc.forEach((s,k)=>{if(typeof s.instr!=='function')return;const _i=s.instr;s.instr=function(){const t=_i.apply(this,arguments);if(!DIFF.c.guide||!S.settings.hints)return t;
+  if(k===0&&plan.why)return t+`<div class="nov">🌱 Worked out: ${plan.why}</div>`;
+  if(k===1&&plan.bends&&!this.done){const i=Math.min(this.i||0,plan.bends.length-1);const b=plan.bends[i];return t+`<div class="nov">🌱 Next: bend ${i+1}, ${REF_NAME[b.ref]} on mark ${b.mark+1}, bend to ${b.ang}°${b.roll?' (roll the pipe 180° first)':''}.</div>`}return t}});return sc}}
+/* ---------- picker + badges ---------- */
+DIFF.set=function(k,quiet){if(!this.T[k])return;const old=this.id();S.diff=k;S.diffSet=1;if(typeof RUN!=='undefined'&&RUN.meta&&!RUN.done&&$('#job').classList.contains('on'))RUN.meta.diffPay=Math.min(RUN.meta.diffPay!=null?RUN.meta.diffPay:9,this.T[k].pay);save();
+ if(!quiet&&old!==k)toast(this.T[k].e+' Difficulty: '+this.T[k].n,'good');this.refresh()};
+DIFF.badge=function(){const D=this.c;return`<span class="dbadge" style="--dc:${D.col}">${D.e} ${D.n}</span>`};
+DIFF.picker=function(cb,first){const cur=this.id();const html=`<div class="dpick">${this.ORDER.map(k=>{const D=this.T[k];return`<button class="dopt${k===cur?' on':''}" data-d="${k}" style="--dc:${D.col}"><div class="dh"><span class="de">${D.e}</span><b>${D.n}</b><span class="dp">${D.pd}</span></div><div class="dd">${D.d}</div></button>`}).join('')}</div><div class="muted" style="font-size:13px;margin-top:6px">${first?'You can change this anytime in Settings or on the Career Map.':'Changing it mid-job pays at the lower rate for that job.'} First clears pay in full once; replays pay 25%.</div>`;
+ msgBox(first?'🎚️ Pick your level':'🎚️ Difficulty',html,first?[]:[{t:'Close',c:'gh'}]);$$('#msgBody .dopt').forEach(b=>b.onclick=()=>{SFX.tap();$('#msgOv').classList.remove('on');this.set(b.dataset.d,first);cb&&cb(b.dataset.d)})};
+DIFF.refresh=function(){try{const h=$('#homeDiff');if(h)h.innerHTML=this.badge();const m=$('#mapDiff');if(m){m.innerHTML=this.c.e+'<span class="dn"> '+this.c.n+'</span>';m.title='Difficulty: '+this.c.n}this.renderSet()}catch(e){}};
+DIFF.renderSet=function(){const card=$('#setDiff');if(!card)return;card.innerHTML=`<h3>Difficulty ${this.badge()}</h3><div class="seg dseg">${this.ORDER.map(k=>`<button data-d="${k}" class="${k===this.id()?'on':''}">${this.T[k].e} ${this.T[k].n}</button>`).join('')}</div><div class="muted" style="margin-top:6px;font-size:14px">${this.c.d} <b>${this.c.pd}</b>.</div>`;
+ card.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{SFX.tap();this.set(b.dataset.d)})};
+(function diffUI(){const st=document.createElement('style');st.textContent=`
+.dbadge{display:inline-block;background:color-mix(in srgb,var(--dc) 22%,#14213a);color:var(--dc);border:1.5px solid var(--dc);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:900;vertical-align:middle;white-space:nowrap}
+#homeDiff{display:block;margin:0 0 3px;cursor:pointer;line-height:1}
+#mapDiff{font-size:13px;cursor:pointer;background:#24324d;border:1.5px solid #48618f;white-space:nowrap;color:#fff}@media(max-width:560px){#mapDiff .dn{display:none}#mapDiff{font-size:17px;padding:4px 8px}}
+.dpick{display:flex;flex-direction:column;gap:8px}.dopt{display:block;text-align:left;width:100%;background:#16233b;border:2px solid #34496e;border-radius:14px;padding:10px 12px;color:#e8eefc;font:inherit;cursor:pointer}
+.dopt.on{border-color:var(--dc);box-shadow:0 0 0 3px color-mix(in srgb,var(--dc) 30%,transparent)}.dopt .dh{display:flex;align-items:center;gap:8px;font-size:18px}.dopt .de{font-size:24px}.dopt .dp{margin-left:auto;color:var(--dc);font-weight:900;font-size:14px}.dopt .dd{font-size:13.5px;line-height:1.35;color:#b8c6e0;margin-top:4px}
+.dseg{display:flex;width:100%}.dseg button{flex:1;font-size:13px;padding:8px 2px}
+.qhelp{background:#eefbf1;border-left:6px solid #2fbf63;border-radius:12px;padding:8px 12px;font-size:15px;line-height:1.45;margin:6px 0 8px;color:#1b2330}.qh-set{margin-top:4px;font-family:ui-monospace,monospace;font-size:14px;background:#fff;border-radius:8px;padding:4px 8px}
+.qh-try{font-weight:900;color:#b02a2a;margin-bottom:4px}.qh-why{margin-top:6px;border:0;border-radius:10px;background:#1b2330;color:#ffd400;font-weight:800;padding:6px 10px;font-size:14px}.qh-card{margin-top:6px;background:#fff;border-radius:10px;padding:8px;font-size:14px}
+.opt.tried{opacity:.45;text-decoration:line-through}
+#instr .nov{margin-top:6px;background:rgba(60,207,110,.16);border-left:4px solid #3ccf6e;border-radius:8px;padding:4px 8px;font-size:.92em}
+`;document.head.appendChild(st);
+ const rk=$('.card.rank');if(rk&&!$('#homeDiff')){const b=document.createElement('div');b.id='homeDiff';b.onclick=e=>{e.stopPropagation();SFX.tap();DIFF.picker()};const inf=rk.querySelector('.info');inf?inf.prepend(b):rk.appendChild(b)}
+ const top=$('#sites .topbar');if(top&&!$('#mapDiff')){const b=document.createElement('button');b.id='mapDiff';b.className='chip';b.onclick=()=>{SFX.tap();DIFF.picker()};top.insertBefore(b,$('#mapStars'))}
+ const set=$('#settings .wrap .card');if(set&&!$('#setDiff')){const c=document.createElement('div');c.className='card';c.id='setDiff';set.before(c)}
+ window.addEventListener('screen',e=>{if(['home','sites','settings'].includes(e.detail))DIFF.refresh()});
+ {const _rh=renderHome;renderHome=function(){_rh.apply(this,arguments);DIFF.refresh()}}
+ {const _oc=CAREER.openCreator;CAREER.openCreator=function(first){if(first&&!S.diffSet){DIFF.picker(()=>_oc.call(CAREER,true),true);return}return _oc.apply(this,arguments)}}
+ DIFF.refresh();
+ if(!/notour/.test(location.search)&&!STORE_INFO.fresh&&!S.diffSet&&!S.diffNote){S.diffNote=1;save();setTimeout(()=>{if(!$('#msgOv').classList.contains('on'))toast('🎚️ New: difficulty levels. You\'re on 🔧 Apprentice. Tap the badge to change it.','good')},2500)}
+})();
+
 /* ================= SAVE SAFETY: file backup/restore, save codes, ephemeral-storage warning, persist() ================= */
 const SAVEIO={
  nonWeb(){return!/^https?:$/.test(location.protocol)},
@@ -3307,7 +3421,7 @@ try{history.replaceState({lw:0},'');NAV.arm()}catch(e){}
 addEventListener('popstate',()=>{let handled=false;try{handled=NAV.onBack()}catch(e){console.warn(e)}if(handled)NAV.arm();else{NAV.armed=false;toast('Press back again to leave Live Wire')}});
 addEventListener('pointerdown',()=>{if(!NAV.armed)NAV.arm()},{passive:true});
 /* Service worker (only when hosted on http/https, e.g. GitHub Pages). A new version shows a tap-to-reload toast. */
-const PWA={ver:'9472c66aff',
+const PWA={ver:'b9c0f731cb',
  init(){if(!('serviceWorker' in navigator)||!/^https?:$/.test(location.protocol))return;navigator.serviceWorker.register('./sw.js').then(reg=>{this.reg=reg;const watch=w=>{if(!w)return;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)this.offer(w)})};if(reg.waiting&&navigator.serviceWorker.controller)this.offer(reg.waiting);reg.addEventListener('updatefound',()=>watch(reg.installing));setInterval(()=>reg.update().catch(()=>{}),30*60*1000)}).catch(e=>console.warn('sw',e));
   let reloaded=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloaded||!this.wantReload)return;reloaded=true;try{save()}catch(e){}location.reload()})},
  offer(w){this.waiting=w;let b=$('#updToast');if(!b){b=document.createElement('button');b.id='updToast';b.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;border:0;border-radius:999px;padding:12px 18px;font-weight:900;font-size:15px;background:#ffc629;color:#2d1f00;box-shadow:0 6px 20px rgba(0,0,0,.45)';document.body.appendChild(b)}b.textContent='⬆️ Update available. Tap to reload';b.onclick=()=>{this.wantReload=true;try{save()}catch(e){}b.textContent='Updating…';w.postMessage({type:'SKIP_WAITING'});setTimeout(()=>location.reload(),2500)}}};

@@ -321,7 +321,7 @@ function money(n){return '$'+Math.round(n).toLocaleString()}
 const SAVE_KEY='livewire_mn_v1',SAVE_BAK=SAVE_KEY+'_bak';
 const STORE_INFO={ok:true,err:'',fresh:true,restored:'',persist:null};
 function storeTest(){try{localStorage.setItem('__lw_test','1');const ok=localStorage.getItem('__lw_test')==='1';localStorage.removeItem('__lw_test');if(!ok)STORE_INFO.err='read-back failed';return ok}catch(e){STORE_INFO.err=String(e&&e.name||e);return false}}
-const DEF={v:1,xp:0,cash:0,hours:0,stars:{},best:{},topic:{},sims:[],jobsDone:0,tapeBest:0,settings:{sound:true,hap:true,loupe:true,hints:true,popq:true,text:0},daily:{date:'',done:false,streak:0},exam:null,missed:{},diff:'app',state:'MN',edOv:null,cbMarks:[]};
+const DEF={v:1,xp:0,cash:0,hours:0,stars:{},best:{},topic:{},sims:[],jobsDone:0,tapeBest:0,settings:{sound:true,hap:true,loupe:true,hints:true,popq:true,text:0,music:true,musicVol:.3,sfxVol:.8,musicTrack:'auto'},daily:{date:'',done:false,streak:0},exam:null,missed:{},diff:'app',state:'MN',edOv:null,cbMarks:[]};
 /* ---------- difficulty tiers (round 5). Old saves have no diff → Apprentice (= the original balance). ---------- */
 const DIFF={T:{
  nov:{k:'nov',n:'Novice',e:'🌱',col:'#3ccf6e',pay:.8,tol:2,time:1.25,w:[3,1.4,.45],retry:1,upfront:1,guide:1,freeShow:1,hints:1,hintCost:0,
@@ -347,9 +347,17 @@ function save(){if(window.__noAutoSave)return;let j;try{S.savedAt=Date.now();j=J
 load();
 /* ---------- audio ---------- */
 let AC=null;
-function ac(){if(!S.settings.sound)return null;if(!AC){try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){return null}}if(AC.state==='suspended')AC.resume();return AC}
-function tone(f,d=.1,type='sine',v=.15,slide=0,delay=0){const a=ac();if(!a)return;const t=a.currentTime+delay;const o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(20,f+slide),t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d+.02)}
-function noise(d=.2,v=.2,fq=2000,q=1,delay=0,type='bandpass'){const a=ac();if(!a)return;const t=a.currentTime+delay;const b=a.createBuffer(1,Math.max(1,a.sampleRate*d|0),a.sampleRate);const ch=b.getChannelData(0);for(let i=0;i<ch.length;i++)ch[i]=(Math.random()*2-1)*(1-i/ch.length);const s=a.createBufferSource();s.buffer=b;const f=a.createBiquadFilter();f.type=type;f.frequency.value=fq;f.Q.value=q;const g=a.createGain();g.gain.value=v;s.connect(f).connect(g).connect(a.destination);s.start(t)}
+/* one AudioContext for SFX + music, with separate gain buses. Created/resumed only from user gestures (see AUD.unlock in music.js). */
+const AUD={ctx:null,sfx:null,mus:null,
+ make(){try{const C=window.AudioContext||window.webkitAudioContext;AC=this.ctx=new C()}catch(e){AC=this.ctx=null;return null}
+  this.sfx=AC.createGain();this.sfx.gain.value=this.sfxVol();this.sfx.connect(AC.destination);this.mus=AC.createGain();this.mus.gain.value=0;this.mus.connect(AC.destination);
+  try{if(typeof MUS!=='undefined')MUS.onNewCtx(AC)}catch(e){}return AC},
+ sfxVol(){const v=S&&S.settings&&S.settings.sfxVol;return v==null?.8:+v},
+ get(){if(!this.ctx||this.ctx.state==='closed')this.make();return this.ctx},
+ resume(){const a=this.ctx;if(a&&a.state!=='running'&&a.state!=='closed'){try{const p=a.resume();if(p&&p.catch)p.catch(()=>{})}catch(e){}}}};
+function ac(){if(!S.settings.sound)return null;const a=AUD.get();if(!a)return null;if(a.state!=='running')AUD.resume();return a}
+function tone(f,d=.1,type='sine',v=.15,slide=0,delay=0){const a=ac();if(!a)return;const t=a.currentTime+delay;const o=a.createOscillator(),g=a.createGain();o.type=type;o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(20,f+slide),t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect((AUD.sfx||a.destination));o.start(t);o.stop(t+d+.02)}
+function noise(d=.2,v=.2,fq=2000,q=1,delay=0,type='bandpass'){const a=ac();if(!a)return;const t=a.currentTime+delay;const b=a.createBuffer(1,Math.max(1,a.sampleRate*d|0),a.sampleRate);const ch=b.getChannelData(0);for(let i=0;i<ch.length;i++)ch[i]=(Math.random()*2-1)*(1-i/ch.length);const s=a.createBufferSource();s.buffer=b;const f=a.createBiquadFilter();f.type=type;f.frequency.value=fq;f.Q.value=q;const g=a.createGain();g.gain.value=v;s.connect(f).connect(g).connect((AUD.sfx||a.destination));s.start(t)}
 const SFX={
  tap(){tone(900,.04,'square',.05)},
  snap(){noise(.05,.35,3500,3);tone(1400,.05,'square',.06)},
@@ -3828,6 +3836,256 @@ const CB={
  {const _f=QZ.finish;QZ.finish=function(){CB.close();return _f.apply(this,arguments)}}
 })();
 
+/* ================= TIERED HINTS: nudges that never name the answer =================
+ Tier 1: a guiding question / concept. Tier 2: narrows to the chapter and article (or the formula setup for calcs).
+ Tier 3: "Find it in the Code Book" opens the book at the ARTICLE level, never the answer's section (calcs: values plugged in, no result).
+ Novice: tier 1 shown, tiers 2–3 free. Apprentice: all tap-to-reveal, tier 3 caps the run at 2★. Knowledgeable: paid, as before. */
+const HINTS={
+ CHQ:{1:'Which chapter has the general rules: definitions, installation requirements and (in 2026) load calculations?',2:'Which chapter covers wiring and protection: branch circuits, feeders, services, overcurrent protection and grounding?',3:'Which chapter covers wiring methods and materials: raceways, cables, boxes and conductors?',4:'Which chapter covers equipment for general use: switches, receptacles, panelboards, luminaires, appliances, motors and transformers?',5:'Which chapter covers special occupancies, like hazardous locations and health care?',6:'Which chapter covers special equipment, like EV chargers, pools and solar PV?',7:'Which chapter covers special conditions, like emergency and standby power?',8:'Which chapter stands on its own for communications systems?',9:'Where are the tables for conduit fill and conductor properties?'},
+ CHQ_OLD1:'Which chapter has the general rules: definitions and installation requirements?',
+ TOPIC:{"Ohm's Law & Power":'Think about how volts, amps, ohms and watts relate.','Voltage Drop':'Think about conductor resistance over the length of the run.','Box Fill':'Think about counting volume allowances for everything in the box.','Conduit Fill':'Think about conductor area compared with the usable raceway area.','Ampacity':'Think about how much current a conductor can carry and what reduces it.','Overcurrent':'Think about what protects the conductor from too much current.','GFCI & AFCI':'Think about which locations and circuits need extra protection for people or against arcing.','Grounding & Bonding':'Think about the path fault current takes back to the source.','Branch Circuits':'Think about the circuit from the last overcurrent device to the outlets.','Receptacles':'Think about where receptacles are required and what type they must be.','Load Calcs':'Think about how the Code figures a building\'s load before sizing a service or feeder.','Motors':'Think about how motor circuits are sized differently from other loads.','Services':'Think about the conductors and equipment between the utility and the building.','Clearances':'Think about the space needed to work on equipment safely.','Wiring Methods':'Think about how cables and raceways are installed and protected.','Devices & Wiring':'Think about how switches and receptacles are connected.','Conduit Bending':'Think about bender take-up and offset multipliers.','Motor Controls':'Think about controllers, overloads and disconnects for motors.','Transformers':'Think about protecting and disconnecting transformers.','3-Phase Systems':'Think about phase relationships and the √3 factor.','Emergency & Lighting':'Think about systems that must keep working when normal power fails, and luminaire rules.','Pools & Spas':'Think about shock risk around water.','EV Charging':'Think about how long an EV charger runs at full current.','Solar PV':'Think about how PV voltage and current change with conditions.','Generators':'Think about generator conductors, disconnects and transfer.','NEC Navigation':'Think about how the NEC is organized: chapters → articles → sections.','MN Law':'This comes from state licensing law and rules, not the NEC.','Licensing':'This is about how codes are adopted and how licensing exams work.'},
+ TOPIC_ART:{'Box Fill':'314','Conduit Fill':'Ch. 9','Ampacity':'310','Overcurrent':'240','GFCI & AFCI':'210','Grounding & Bonding':'250','Branch Circuits':'210','Receptacles':'406','Load Calcs':'120','Motors':'430','Services':'230','Clearances':'110','Wiring Methods':'300','Devices & Wiring':'406','Motor Controls':'430','Transformers':'450','Emergency & Lighting':'700','Pools & Spas':'680','EV Charging':'625','Solar PV':'690','Generators':'445','Voltage Drop':'Ch. 9'},
+ GEN:{ohm:['Ohm\'s law and the power formula.','Current = voltage ÷ resistance, or current = power ÷ voltage. For 3-phase power: volts × amps × 1.732.'],
+  vd:['Single-phase voltage drop using conductor resistance (K) and circular mils.','VD = 2 × K × I × L ÷ CM (L is the one-way length in feet; CM from the conductor properties table).'],
+  boxfill:['Box fill: add up the volume allowances, then multiply by the volume per conductor.','Allowances = conductors + 2 per device yoke + 1 for clamps + 1 for all EGCs; volume = allowances × in³ per conductor size.'],
+  boxmax:['Box fill in reverse: how many allowances fit in the box volume?','Max conductors = box volume ÷ volume per conductor, rounded down.'],
+  cfill:['Conduit fill: compare total conductor area with the raceway\'s usable (40%) area.','Number of conductors = 40% raceway area ÷ area of one conductor, rounded down.'],
+  derate:['Ampacity correction for ambient temperature and adjustment for more than 3 current-carrying conductors.','Adjusted ampacity = table ampacity (90 °C column) × temperature correction × adjustment factor.'],
+  motor:['Motor short-circuit/ground-fault protection uses the table full-load current, not the nameplate.','Maximum OCPD = table FLC × the percentage for the device type.'],
+  load:['Dwelling general load: square-foot load plus small-appliance and laundry circuits, then demand factors.','Total = (sq ft × VA per sq ft) + 1,500 VA per small-appliance/laundry circuit; then first 3,000 VA at 100% and the next part at 35%.'],
+  egc:['EGC size comes from the rating of the overcurrent device ahead of the circuit.','Find the OCPD rating in the EGC sizing table and read the copper size.'],
+  stub:['Stub-ups: account for the bender\'s take-up.','Mark = stub height − take-up.'],
+  offset:['Offsets: distance between bends uses the multiplier for the bend angle.','Distance between marks = offset depth × multiplier for the angle.']},
+ TOPIC2:{"Ohm's Law & Power":'Relate the quantities: E = I × R and P = E × I (P = I²R and P = E²/R too).','Conduit Bending':'Use the bender\'s take-up (deduct), the multiplier for the bend angle, and the shrink per inch of offset.','3-Phase Systems':'In a wye, line voltage = phase voltage × 1.732. Three-phase power also uses × 1.732.','NEC Navigation':'Use the index: pull a key word, find the article, then the section.'},
+ norm(s){return String(s==null?'':s).replace(/<[^>]+>/g,' ').replace(/&[a-z]+;/g,' ').toLowerCase().replace(/\s+/g,' ').trim()},
+ secs(r){return(String(r||'').replace(/\s*\(was [^)]*\)/g,'').match(/\d{2,3}[A-Z]?\.\d+[A-Za-z0-9]*/g)||[])},
+ /* does text t give away answer a or any cited section? */
+ leaks(t,q){const n=this.norm(t);const a=this.norm(q.o[0]).replace(/[.]$/,'');const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  if(a&&new RegExp('(?<![a-z0-9])'+esc(a)+'(?![a-z0-9])').test(n))return true;
+  const ss=this.secs(q.r).concat(q._src?this.secs(q._src.r):[]);return ss.some(s=>new RegExp('(?<![\\d.])'+esc(s.toLowerCase())+'(?![\\d])').test(n))},
+ pickSafe(q,opts){for(const o of opts){if(o&&!this.leaks(o,q))return o}return''},
+ artOf(q){const ss=this.secs(q.r);let a=null;const am=/Article (\d{2,3})/.exec(q.r);if(am)a=am[1];if(!a)for(const s of ss){const m=/^(\d{2,3})/.exec(s);if(m){a=m[1];break}}
+  if(!a&&/Ch\.?\s*9|Chapter 9|Annex C/i.test(q.r))a='Ch. 9';if(!a)a=this.TOPIC_ART[q.t]||null;return a},
+ cbArt(a){if(!a)return null;CB.idx();for(const c of CB.CH)for(const x of c.arts){if(x.a===a||CB.artN(x.a)===a)return{ch:c,art:x}}return null},
+ chOfArt(a){if(a==='Ch. 9')return 9;const n=+a;if(n<100)return 1;return Math.floor(n/100)},
+ law(q){return q.t==='MN Law'||q.t==='Licensing'||/Minn\.|MN DLI|326B|Minn\. R\./.test(q.r)},
+ /* build the three tiers for a question (cached per edition/state) */
+ get(q){const key=(q.id||'')+'|'+ST.ed()+'|'+ST.code;if(!q.gen&&this._c&&this._c[key])return this._c[key];const h=q.gen?this.genTiers(q):this.textTiers(q);if(!q.gen){(this._c=this._c||{})[key]=h}return h},
+ genTiers(q){const k=String(q.id||'').replace('g_','');const G=this.GEN[k]||['Pick the formula that matches what is being asked.','Write the formula, then plug in the numbers from the question.'];
+  let setup=(typeof DIFF!=='undefined'&&DIFF.setup)?DIFF.setup(q):'';setup=setup.replace(/\(\s*\d{4}\s+[\d.()A-Z]+\)/g,'').replace(/\([^)]*\d{2,3}\.\d+[^)]*\)/g,'');
+  const t3=setup?this.pickSafe(q,['Plug in: '+setup]):'';const a=this.artOf(q);
+  return{t1:this.pickSafe(q,['🧮 '+G[0]]),t2:this.pickSafe(q,['✏️ '+G[1]]),t3:t3?{txt:t3}:{art:a,txt:'Look up the value in the table, then read across.'},calc:1}},
+ textTiers(q){const T=this.TOPIC[q.t]||'Think about which part of the Code covers this topic.';
+  if(this.law(q)){const mn=ST.isMN()&&q.t==='MN Law';return{t1:this.pickSafe(q,['🏛️ '+T,'🏛️ This is a licensing-law question.']),t2:this.pickSafe(q,[mn?'Look in Minnesota Statutes chapter 326B (electrical licensing) and the DLI licensing rules.':'Look in your state board\'s licensing statutes/rules or the candidate bulletin.','Look in the state licensing law and rules.']),t3:{state:1,txt:'Open your state exam card and lesson.'}}}
+  if(/Annex/i.test(q.r))return{t1:this.pickSafe(q,['🧭 '+T+' Some useful material is outside the chapters.','🧭 '+T]),t2:this.pickSafe(q,['📍 Look at the back of the book, past Chapter 9, in the informative material.','📍 Past the last chapter.']),t3:{art:null,txt:'Browse the Code Book.'}};
+  const a0=this.artOf(q);if(!a0){const f=/[=×÷]/.test(q.r)?'✏️ Use: '+q.r:null;return{t1:this.pickSafe(q,['🧭 '+T,'🧭 Think about the underlying principle before looking at the options.']),t2:this.pickSafe(q,[f,'✏️ '+(this.TOPIC2[q.t]||'Break it into steps and check your units.')]),t3:{lesson:1,txt:'Review the idea'}}}
+  const a=a0;const ca=this.cbArt(a);const ch=a?this.chOfArt(ST.ed()<2026&&a==='120'?'220':(ca&&ST.ed()<2026&&ca.art.a==='120'?'220':a)):null;
+  const chq=ch?(ch===1&&ST.ed()<2026?this.CHQ_OLD1:this.CHQ[ch]):null;
+  const at=ca?CB.artT(ca.art).toLowerCase():null;const chT=ch&&CB.CH[ch-1]?CB.CH[ch-1].t:'';const isT=/Table/i.test(q.r);
+  const t1=this.pickSafe(q,[chq?`🧭 ${T} ${chq}`:null,`🧭 ${T}`,'🧭 Think about which part of the Code covers this.']);
+  const t2=this.pickSafe(q,[ch&&at?`📍 Chapter ${ch} (${chT}), in the article on ${at}${isT?'. The answer is in one of its tables':''}.`:null,ch?`📍 Chapter ${ch} (${chT}).`:null,at?`📍 The article on ${at}.`:null,ch?`📍 The chapter on ${chT.toLowerCase()}.`:null]);
+  return{t1,t2,t3:{art:a,txt:'Find it yourself: open the Code Book at that article.'}}},
+ /* ---------- UI ---------- */
+ mode(){const D=DIFF.c;if(DIFF.id()==='nov')return'nov';if(!D.hints)return D.hintCost?'paid':'off';return'app'},
+ state:{},
+ render(q,a){const box=$('#qHelp');if(!box)return;const D=DIFF.c,i=QZ.i;const tr=QZ.tried&&QZ.tried[i];
+  const clear=()=>{box.innerHTML='';box.className=''};if(QZ.exam||a!=null){clear();return}
+  const md=S.settings.hints?this.mode():'off';const st=this.state[i]||(this.state[i]={lvl:md==='nov'?1:0,paid:false});const h=this.get(q);
+  const tiers=[h.t1,h.t2,h.t3?h.t3.txt:''];const avail=[!!h.t1,!!h.t2,!!h.t3].map((x,k)=>x);
+  let html=tr!=null?`<div class="qh-try">❌ Not quite. Try again. One option is crossed out.</div>`:'';
+  if(md==='off'){if(tr==null){clear();return}box.className='qhelp';box.innerHTML=html;return}
+  for(let k=0;k<st.lvl&&k<3;k++){if(!avail[k])continue;if(k<2)html+=`<div class="qh-t qh-t${k+1}">${tiers[k]}</div>`;else html+=this.t3html(h)}
+  const nxt=[0,1,2].find(k=>k>=st.lvl&&avail[k]);
+  if(nxt!=null){const lab=nxt===0?'💡 Hint':nxt===1?'💡 Narrow it down':(h.calc&&!h.t3.art?'💡 Show the setup':h.t3.lesson?'💡 Review the idea':h.t3.state?'💡 Where to look':'📖 Find it in the Code Book');
+   const cost=md==='paid'&&!st.paid?` (${money(D.hintCost)})`:md==='app'&&nxt===2?' (max 2★)':'';html+=`<button class="qh-more" id="qhMore">${lab}${cost}</button>`}
+  if(!this.seen&&QZ.mode!=='exam'){this.seen=1;html+=`<div class="qh-sess">📘 ${ST.isMN()?'Minnesota\'s exam is open-book (2026 NEC).':'Your exam\'s book rules are on your state card.'} <a href="#" id="qhState">State card</a></div>`}
+  const L=(LESSON[TOPIC_WHY[q.t]]||[]).filter(c=>!/exam is open-book|how the test works|^The exam/i.test(c.h));
+  if(L.length&&st.lvl>0)html+=`<button class="qh-why" id="qhWhy">❓ Explain the idea</button><div id="qhWhyBox"></div>`;
+  box.className='qhelp';box.innerHTML=html;
+  const m=$('#qhMore');if(m)m.onclick=()=>{SFX.tap();const go=()=>{st.lvl=nxt+1;if(nxt===2&&md==='app')this.pen(h);this.render(q,QZ.ans[QZ.i])};if(md==='paid'&&!st.paid){DIFF.payHint(()=>{st.paid=true;go()})}else go()};
+  const w=$('#qhWhy');if(w)w.onclick=()=>{SFX.tap();$('#qhWhyBox').innerHTML=`<div class="qh-card"><b>${L[0].h}</b><br>${L[0].b}</div>`;w.remove()};
+  const sl=$('#qhState');if(sl)sl.onclick=e=>{e.preventDefault();SFX.tap();ST.card()};
+  const cb=$('#qhCB');if(cb)cb.onclick=()=>{SFX.tap();this.openBook(h)}},
+ t3html(h){if(h.t3.lesson)return`<div class="qh-t qh-t3"><button class="qh-cb" id="qhCB">📘 ${h.t3.txt}</button></div>`;if(h.t3.state)return`<div class="qh-t qh-t3"><button class="qh-cb" id="qhCB">🗺️ ${h.t3.txt}</button></div>`;if(h.t3.art||!h.calc)return`<div class="qh-t qh-t3">${h.calc?h.t3.txt+' ':''}<button class="qh-cb" id="qhCB">📖 Find it in the Code Book</button></div>`;return`<div class="qh-t qh-t3 qh-set">${h.t3.txt}</div>`},
+ openBook(h){if(h.t3.lesson){const q=QZ.qs[QZ.i];const L=(LESSON[TOPIC_WHY[q.t]]||[]).filter(c=>!/exam is open-book|how the test works/i.test(c.h));const box=$('#qhWhyBox')||$('#qHelp');if(L.length&&box){box.insertAdjacentHTML('beforeend',`<div class="qh-card"><b>${L[0].h}</b><br>${L[0].b}</div>`)}return}if(h.t3.state){ST.card();return}const ca=this.cbArt(h.t3.art);if(ca)CB.show('art',{ch:ca.ch,art:ca.art});else CB.show('toc')},
+ pen(h){if(h.calc&&!h.t3.art||h.t3.lesson)return;if(QZ.mode==='job'||QZ.mode==='challenge'){this.penRun=1;if(typeof RUN!=='undefined'&&QZ.mode==='job')RUN.used=1}}
+};
+{const _r=QZ.render;QZ.render=function(){_r.apply(this,arguments);try{HINTS.render(this.qs[this.i],this.ans[this.i])}catch(e){console.warn(e)}}}
+{const _o=QZ.open;QZ.open=function(){HINTS.state={};return _o.apply(this,arguments)}}
+{const _sl=startLevel;startLevel=function(){HINTS.penRun=0;return _sl.apply(this,arguments)}}
+{const _el=endLevel;endLevel=function(meta,stars,notes){if(HINTS.penRun&&stars>2&&!(meta&&meta.boss)){stars=2;notes=(notes||[]).concat(['📖 Code Book hint used: capped at 2★. Find it without the hint for 3★.'])}HINTS.penRun=0;return _el.call(this,meta,stars,notes)}}
+/* Code Book: article-level view for tier-3 hints, and "This question" jump only after answering */
+CB.artView=function(o){const{ch,art}=o;const ed=ST.ed();return`<div class="cbsec"><div class="cbcrumb">Chapter ${CB.chOf({art:art.a,ch:ch.n})} · ${ch.t}</div><div class="cbsh">${/^\d/.test(art.a)?'Article '+CB.artN(art.a):art.a} · ${CB.artT(art)}</div><div class="cbb" style="font-size:14px;color:#3d5a80">Hint: the answer is somewhere in this article. Scan the section titles, then check the details.</div>${art.secs.filter(s=>!(s.only26&&ed<2026)).map(s=>CB.secRow(s)).join('')}<button class="cbtab" id="cbBack" style="margin-top:8px">‹ All chapters</button></div>`};
+{const _rd=CB.render;CB.render=function(){if(this.view==='art'&&this.cur&&this.cur.art){if(!$('#cbov'))return;const ed=ST.ed();$('#cbEd').textContent=`${ed} NEC numbering · ${ST.code}`;const cq=this.citeQ();$('#cbJump').style.display=cq?'':'none';const B=$('#cbBody');B.innerHTML=CB.artView(this.cur);const all=this.idx();
+  B.querySelectorAll('.cbrow').forEach(b=>b.onclick=()=>{SFX.tap();this.prevArt=this.cur;this.prev='art';this.show('sec',all.find(s=>s.s===b.dataset.k))});const bk=$('#cbBack');if(bk)bk.onclick=()=>{SFX.tap();this.show('toc')};B.scrollTop=0;return}
+ const r=_rd.apply(this,arguments);if(this.view==='sec'&&this.prev==='art'&&this.prevArt){const bk=$('#cbBack');if(bk)bk.onclick=()=>{SFX.tap();this.view='art';this.cur=this.prevArt;this.render()}}return r}}
+CB.citeQ=function(){if(!$('#qov')||!$('#qov').classList.contains('on'))return null;const q=QZ.qs&&QZ.qs[QZ.i];if(!q||!q.r)return null;if(QZ.ans[QZ.i]==null)return null;if(QZ.exam&&!QZ._reviewing)return null;return q};
+(function(){const st=document.createElement('style');st.textContent=`.qh-t{margin:3px 0}.qh-t2{border-top:1px dashed #b7dcc3;padding-top:4px}.qh-t3{border-top:1px dashed #b7dcc3;padding-top:4px}
+.qh-more,.qh-cb{margin-top:6px;border:0;border-radius:10px;background:#2fbf63;color:#fff;font-weight:800;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer}.qh-cb{background:#1b2330;color:#ffd400}
+.qh-sess{margin-top:6px;font-size:13px;color:#3d5a80}.qh-sess a{color:#1f6fd1}`;document.head.appendChild(st)})();
+
+/* ================= MUSIC: original, procedurally generated lo-fi / chill-hop =================
+ Pure Web Audio synthesis: no samples, no audio files. Chord progressions are common jazz/pop movements; every melody,
+ bass line and drum variation is generated at runtime from a seeded random walk, so nothing is copied from any song.
+ Each track loops a 32-bar form (intro → hook → hook variation → B section → breakdown) and mutates its hook every cycle. */
+const MUS=(()=>{
+ const mtof=m=>440*Math.pow(2,(m-69)/12);
+ const Q={maj7:[0,4,7,11],m7:[0,3,7,10],dom7:[0,4,7,10],m9:[0,3,7,10,14],maj9:[0,4,7,11,14],six:[0,4,7,9],sus:[0,5,7,10],add9:[0,4,7,14]};
+ const C=(r,q)=>({r,q:Q[q]});
+ const MAJ=[0,2,4,5,7,9,11],DOR=[0,2,3,5,7,9,10];
+ const TRACKS={
+  home:{n:'Porch Light',d:'Map & Home chill',bpm:80,sw:.6,key:53,sc:MAJ,bpc:1,drums:'chill',dens:.42,lead:'keys',seed:11,
+   P:{A:[C(53,'maj7'),C(52,'m7'),C(50,'m7'),C(48,'maj9')],A2:[C(46,'maj7'),C(45,'m7'),C(43,'m7'),C(48,'sus')],B:[C(50,'m9'),C(46,'maj9'),C(53,'add9'),C(48,'six')]}},
+  job:{n:'Clock In',d:'Job / workday groove',bpm:90,sw:.56,key:50,sc:DOR,bpc:1,drums:'groove',dens:.5,lead:'pluck',seed:23,
+   P:{A:[C(50,'m9'),C(43,'dom7'),C(50,'m9'),C(45,'m7')],A2:[C(50,'m9'),C(43,'dom7'),C(46,'maj7'),C(45,'dom7')],B:[C(46,'maj7'),C(48,'six'),C(45,'m7'),C(50,'m9')]}},
+  exam:{n:'Quiet Focus',d:'Exam focus (very calm)',bpm:66,sw:.5,key:56,sc:MAJ,bpc:2,drums:'soft',dens:.22,lead:'keys',seed:37,
+   P:{A:[C(56,'maj9'),C(53,'m9'),C(49,'maj9'),C(51,'six')],A2:[C(56,'maj9'),C(48,'m7'),C(49,'maj9'),C(46,'m7')],B:[C(53,'m9'),C(49,'maj7'),C(56,'maj7'),C(51,'sus')]}},
+  store:{n:'Supply Run',d:'Store & garage upbeat',bpm:98,sw:.54,key:55,sc:MAJ,bpc:1,drums:'bright',dens:.55,lead:'pluck',seed:41,
+   P:{A:[C(55,'maj7'),C(52,'m7'),C(57,'m7'),C(50,'dom7')],A2:[C(48,'maj7'),C(47,'m7'),C(52,'m7'),C(45,'dom7')],B:[C(48,'maj9'),C(50,'six'),C(47,'m7'),C(52,'m7')]}}};
+ const FORM=[['intro',4,'A'],['A',8,'A'],['A2',8,'A2'],['B',8,'B'],['brk',4,'A']];// 32 bars
+ const rngOf=seed=>{let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}};
+ /* ---------- per-context shared nodes ---------- */
+ function chain(ctx,dest){const inp=ctx.createGain();const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=6500;lp.Q.value=.4;
+  const comp=ctx.createDynamicsCompressor();comp.threshold.value=-20;comp.ratio.value=3;comp.attack.value=.01;comp.release.value=.25;inp.connect(lp).connect(comp).connect(dest);
+  const nb=ctx.createBuffer(1,ctx.sampleRate*1|0,ctx.sampleRate);const d=nb.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  const cb=ctx.createBuffer(1,ctx.sampleRate*3|0,ctx.sampleRate);const c=cb.getChannelData(0);for(let i=0;i<c.length;i++){c[i]=(Math.random()*2-1)*.012;if(Math.random()<.00035)c[i]+=(Math.random()<.5?-1:1)*(.25+Math.random()*.35)}
+  return{ctx,inp,noise:nb,crackle:cb}}
+ /* ---------- one playing track ---------- */
+ class Track{
+  constructor(ch,id,seed,startBar){this.ch=ch;this.ctx=ch.ctx;this.id=id;this.T=TRACKS[id];this.rng=rngOf(seed!=null?seed:(this.T.seed*7919+(Date.now()%100000)));
+   const c=this.ctx,T=this.T;this.out=c.createGain();this.out.gain.value=0;this.out.connect(ch.inp);
+   this.keysF=c.createBiquadFilter();this.keysF.type='lowpass';this.keysF.frequency.value=T.drums==='soft'?1500:1900;this.keysF.connect(this.out);
+   this.leadF=c.createBiquadFilter();this.leadF.type='lowpass';this.leadF.frequency.value=3400;this.leadF.connect(this.out);
+   this.bassF=c.createBiquadFilter();this.bassF.type='lowpass';this.bassF.frequency.value=700;this.bassF.connect(this.out);
+   this.drum=c.createGain();this.drum.gain.value=T.drums==='soft'?.5:.85;this.drum.connect(this.out);
+   const spb=60/T.bpm;this.dl=c.createDelay(1.5);this.dl.delayTime.value=spb*.75;this.fb=c.createGain();this.fb.gain.value=.3;const dlf=c.createBiquadFilter();dlf.type='lowpass';dlf.frequency.value=2200;
+   this.send=c.createGain();this.send.gain.value=.32;this.send.connect(this.dl);this.dl.connect(dlf).connect(this.fb).connect(this.dl);dlf.connect(this.out);this.leadF.connect(this.send);
+   if(T.drums!=='soft'){this.cr=c.createBufferSource();this.cr.buffer=ch.crackle;this.cr.loop=true;const g=c.createGain();g.gain.value=.5;this.cr.connect(g).connect(this.out);this.crStart=false}
+   this.sd=spb/4;this.step=(startBar||0)*16;this.next=null;this.cycle=0;this.motif=this.genMotif(T.dens);this.ans=this.genMotif(T.dens*.9,true);this.motifB=this.genMotif(T.dens*1.1);this.dead=false}
+  fade(to,sec){const g=this.out.gain,t=this.ctx.currentTime;g.cancelScheduledValues(t);g.setValueAtTime(g.value,t);g.linearRampToValueAtTime(to,t+sec)}
+  stop(){this.dead=true;try{this.cr&&this.cr.stop()}catch(e){}setTimeout(()=>{try{this.out.disconnect()}catch(e){}},400)}
+  /* motif = 2 bars of {p: step 0..31, l: length in steps, d: scale degree} */
+  genMotif(dens,resolve){const r=this.rng,ev=[];let d=[0,2,4][r()*3|0]+(r()<.5?7:0);
+   for(let p=0;p<32;p+=2){const strong=p%8===0,syn=p%4===2;let pr=dens*(strong?1.15:syn?1.05:.7);if(p>=28)pr*=.4;if(r()<pr){const l=r()<.3?4:r()<.6?3:2;ev.push({p:p+(r()<.18&&p%4===2?1:0),l,d});const mv=r();d+=mv<.35?1:mv<.7?-1:mv<.82?2:mv<.94?-2:0;d=Math.max(-2,Math.min(10,d))}}
+   if(ev.length<3){ev.length=0;[0,6,10,16,22].forEach((p,i)=>ev.push({p,l:3,d:[4,2,1,0,2][i]+7}))}
+   if(resolve){const last=ev[ev.length-1];last.d=r()<.5?7:0;last.l=6}else ev[ev.length-1].l=Math.max(ev[ev.length-1].l,4);return ev}
+  mutate(m){const r=this.rng;const out=m.map(e=>Object.assign({},e));const k=1+(r()*2|0);for(let i=0;i<k;i++){const e=out[r()*out.length|0];if(r()<.6)e.d=Math.max(-2,Math.min(10,e.d+(r()<.5?1:-1)));else if(e.p%4===0&&e.p<30)e.p+=r()<.5?2:0}
+   return out.sort((a,b)=>a.p-b.p)}
+  chordAt(bar){const T=this.T,cb=bar%32;let acc=0;for(const f of FORM){if(cb<acc+f[1]){const prog=T.P[f[2]];return{sec:f[0],ch:prog[Math.floor((cb-acc)/T.bpc)%4],ib:cb-acc}}acc+=f[1]}return{sec:'A',ch:T.P.A[0],ib:0}}
+  deg2midi(d,ch,snap){const T=this.T,sc=T.sc;const o=Math.floor(d/7),i=((d%7)+7)%7;let m=T.key+12+o*12+sc[i];
+   if(snap){const tones=ch.q.map(x=>(ch.r+x)%12);let best=m,bd=99;for(let k=-2;k<=2;k++){const pc=((m+k)%12+12)%12;if(tones.includes(pc)&&Math.abs(k)<bd){bd=Math.abs(k);best=m+k}}m=best}
+   while(m>86)m-=12;while(m<62)m+=12;return m}
+  voicing(ch){return ch.q.map(x=>{let m=ch.r+x;while(m<55)m+=12;while(m>74)m-=12;return m}).sort((a,b)=>a-b)}
+  /* ---------- instruments ---------- */
+  env(g,t,a,peak,dec,sus,rel,end){g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.setTargetAtTime(peak*sus,t+a,dec);g.gain.setTargetAtTime(0,end,rel)}
+  osc(type,f,t,end,dest,det){const o=this.ctx.createOscillator();o.type=type;o.frequency.value=f;if(det)o.detune.value=det;o.connect(dest);o.start(t);o.stop(end+.6);return o}
+  keys(t,notes,dur,vel){const c=this.ctx;notes.forEach((m,i)=>{const g=c.createGain();g.connect(this.keysF);const tt=t+i*.012;this.env(g,tt,.025,.06*vel,.5,.45,.18,tt+dur);this.osc('sine',mtof(m),tt,tt+dur,g);const g2=c.createGain();g2.gain.value=.22;g2.connect(g);this.osc('triangle',mtof(m)*2,tt,tt+dur,g2,3)})}
+  pluck(t,m,vel,dest){const c=this.ctx,g=c.createGain();g.connect(dest||this.leadF);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.13*vel,t+.006);g.gain.exponentialRampToValueAtTime(.0008,t+.42);this.osc('triangle',mtof(m),t,t+.45,g);const g2=c.createGain();g2.gain.value=.3;g2.connect(g);this.osc('sine',mtof(m)*2,t,t+.45,g2)}
+  lead(t,m,dur,vel){if(this.T.lead==='pluck'){this.pluck(t,m,vel*1.1);return}const c=this.ctx,g=c.createGain();g.connect(this.leadF);this.env(g,t,.02,.12*vel,.35,.55,.12,t+dur);this.osc('sine',mtof(m),t,t+dur,g);const g2=c.createGain();g2.gain.value=.35;g2.connect(g);this.osc('triangle',mtof(m),t,t+dur,g2,6)}
+  bass(t,m,dur,vel){const c=this.ctx,g=c.createGain();g.connect(this.bassF);this.env(g,t,.012,(this.T.drums==='soft'?.07:.11)*vel,.25,.6,.06,t+dur);this.osc('sine',mtof(m),t,t+dur,g);const g2=c.createGain();g2.gain.value=.45;g2.connect(g);this.osc('triangle',mtof(m),t,t+dur,g2)}
+  kick(t,vel){const c=this.ctx,o=c.createOscillator(),g=c.createGain();o.frequency.setValueAtTime(115,t);o.frequency.exponentialRampToValueAtTime(42,t+.13);g.gain.setValueAtTime(.42*vel,t);g.gain.exponentialRampToValueAtTime(.001,t+.28);o.connect(g).connect(this.drum);o.start(t);o.stop(t+.35)}
+  nz(t,dur,type,f,q,vel){const c=this.ctx,s=c.createBufferSource();s.buffer=this.ch.noise;const fl=c.createBiquadFilter();fl.type=type;fl.frequency.value=f;fl.Q.value=q;const g=c.createGain();g.gain.setValueAtTime(vel,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);s.connect(fl).connect(g).connect(this.drum);s.start(t,this.rng()*.5);s.stop(t+dur+.02)}
+  snare(t,vel){this.nz(t,.17,'bandpass',1900,.7,.3*vel);const o=this.ctx.createOscillator(),g=this.ctx.createGain();o.type='triangle';o.frequency.value=185;g.gain.setValueAtTime(.06*vel,t);g.gain.exponentialRampToValueAtTime(.001,t+.08);o.connect(g).connect(this.drum);o.start(t);o.stop(t+.1)}
+  hat(t,vel,open){this.nz(t,open?.18:.04,'highpass',6500,.5,.12*vel)}
+  rim(t,vel){this.nz(t,.04,'bandpass',3200,5,.09*vel)}
+  /* ---------- sequencer ---------- */
+  plan(bar){const{sec,ch,ib}=this.chordAt(bar);const T=this.T;let src=null,off=0;
+   if(sec==='A'||sec==='A2'){const ph=ib%8;src=ph<2?this.motif:ph<4?(sec==='A2'?this.mutate(this.motif):this.motif):ph<6?this.motif:this.ans;off=(ph%2)*16;if(sec==='A2'&&ph>=4&&ph<6)src=this.motifB}
+   else if(sec==='B'){const ph=ib%8;src=ph<6?this.motifB:this.ans;off=(ph%2)*16}
+   else if(sec==='brk'&&ib<2){src=this.motif.filter((e,i)=>i%2===0);off=(ib%2)*16}
+   return{sec,ch,ib,mel:src?src.filter(e=>e.p>=off&&e.p<off+16).map(e=>({p:e.p-off,l:e.l,d:e.d})):[]}}
+  play(step,t){const T=this.T,r=this.rng,bar=Math.floor(step/16),pos=step%16;
+   if(pos===0){this.cur=this.plan(bar);if(bar%32===31&&!this.cycDone){this.cycDone=true}if(bar%32===0&&bar>0){this.cycle++;this.motif=this.mutate(this.motif);if(this.cycle%2===0)this.ans=this.genMotif(T.dens*.9,true);if(this.cycle%3===0)this.motifB=this.genMotif(T.dens*1.1)}}
+   const P=this.cur,ch=P.ch,sec=P.sec,beat=60/T.bpm,hz=(m)=>m;const vel=.85+r()*.2;const nb=bar%(T.bpc)===0;
+   /* keys */
+   if(pos===0&&nb)this.keys(t,this.voicing(ch),beat*4*T.bpc*.92,sec==='brk'?.9:.75);
+   else if(T.drums==='groove'&&(pos===6||pos===14)&&sec!=='intro'&&r()<.55)this.keys(t,this.voicing(ch).slice(1),beat*.4,.55);
+   else if(T.drums==='bright'&&(pos===3||pos===10)&&sec!=='brk'&&r()<.6)this.keys(t,this.voicing(ch),beat*.3,.6);
+   else if(T.drums==='chill'&&pos===10&&r()<.35)this.keys(t,this.voicing(ch).slice(-2),beat*1.2,.5);
+   /* counter arpeggio in the hook-variation section */
+   if(sec==='A2'&&pos%4===2&&T.drums!=='soft'){const v=this.voicing(ch);this.pluck(t,v[(pos/4|0)%v.length]+12,.35,this.keysF)}
+   if(T.drums==='soft'&&sec!=='intro'&&pos%8===4&&r()<.45){const v=this.voicing(ch);this.pluck(t,v[r()*v.length|0]+12,.3,this.keysF)}
+   /* bass */
+   const root=((ch.r-36)%12)+36;
+   if(sec!=='intro'||T.drums==='soft'){if(pos===0)this.bass(t,root,beat*(T.drums==='soft'?3.5:1.6),1);
+    else if(T.drums!=='soft'){if(pos===10&&r()<.7)this.bass(t,root+(r()<.5?7:12),beat*.5,.75);if(pos===7&&T.drums!=='chill'&&r()<.5)this.bass(t,root,beat*.4,.6);if(pos===14&&r()<.35)this.bass(t,root+(r()<.5?10:5),beat*.4,.6)}}
+   /* drums */
+   const dk=T.drums,full=sec==='A'||sec==='A2'||sec==='B';
+   if(dk==='soft'){if(pos===0&&bar%2===0)this.kick(t,.45);if(pos===8&&sec!=='intro')this.rim(t,.5);if(pos%4===2&&r()<.25)this.hat(t,.25)}
+   else if(sec!=='brk'){const light=sec==='intro';
+    if(pos===0||(pos===10&&!light)||(pos===7&&dk!=='chill'&&r()<.3))this.kick(t,pos===0?1:.75);
+    if((pos===4||pos===12)&&!light)this.snare(t,vel);if(!light&&dk!=='chill'&&pos%8===7&&r()<.2)this.rim(t,.4);
+    if(pos%2===0)this.hat(t,(pos%4===0?.9:.6)*vel*(light?.6:1));else if(dk==='bright'&&r()<.35)this.hat(t,.35);
+    if(full&&pos===14&&P.ib%8===7)this.hat(t,.7,true);
+    if(full&&P.ib%8===7&&pos>=12&&r()<.5)this.snare(t,.35)}
+   else if(pos===0&&P.ib>=2)this.kick(t,.5);
+   /* melody */
+   if(sec!=='intro')P.mel.forEach(e=>{if(e.p===pos){const m=this.deg2midi(e.d,ch,pos%8===0);this.lead(t,m,e.l*this.sd*1.05,vel*(sec==='brk'?.8:1))}})}
+  sched(until){if(this.next==null){this.next=this.ctx.currentTime+.08;if(this.cr&&!this.crStart){this.cr.start(this.next);this.crStart=true}}
+   while(this.next<until){const sw=(this.step%2===1)?(this.T.sw-.5)*2*this.sd:0;const jit=(this.rng()-.5)*.008;this.play(this.step,Math.max(this.ctx.currentTime,this.next+sw+jit));this.next+=this.sd;this.step++}}
+ }
+ /* ---------- engine ---------- */
+ const M={TRACKS,FORM,Track,cur:null,old:[],ch:null,iv:0,started:false,duck:1,wantId:null,
+  set(){return S.settings},
+  on(){return!!this.set().music},
+  vol(){const v=this.set().musicVol;return(v==null?.3:+v)},
+  onNewCtx(ctx){this.ch=null;const id=this.cur&&this.cur.id;this.cur=null;this.old=[];if(this.started&&id){this.started=false;this.start()}},
+  ensureChain(){const ctx=AUD.get();if(!ctx)return null;if(!this.ch||this.ch.ctx!==ctx)this.ch=chain(ctx,AUD.mus);return this.ch},
+  pickId(){const pin=this.set().musicTrack;if(pin&&pin!=='auto'&&TRACKS[pin])return pin;const qo=$('#qov');if(qo&&qo.classList.contains('on')&&typeof QZ!=='undefined'&&QZ.exam)return'exam';
+   const sc=($('.screen.on')||{}).id||'home';return sc==='job'?'job':sc==='exam'?'exam':['store','garage','toolbox','creator'].includes(sc)?'store':'home'},
+  examDuck(){const qo=$('#qov');return qo&&qo.classList.contains('on')&&typeof QZ!=='undefined'&&QZ.exam?.45:1},
+  applyVol(fast){if(!AUD.ctx||!AUD.mus)return;const v=this.on()&&this.started?this.vol()*.7*this.examDuck():0;const g=AUD.mus.gain,t=AUD.ctx.currentTime;g.cancelScheduledValues(t);g.setTargetAtTime(v,t,fast?.05:.6)},
+  start(){if(this.started||!this.on())return;const ctx=AUD.get();if(!ctx)return;AUD.resume();this.ensureChain();this.started=true;this.switchTo(this.pickId(),true);this.applyVol();this.loop()},
+  stop(){this.started=false;this.applyVol(true);clearInterval(this.iv);this.iv=0;const all=[this.cur,...this.old].filter(Boolean);setTimeout(()=>{if(!this.started)all.forEach(t=>t.stop())},500);if(!this.started){this.cur=null;this.old=[]}},
+  switchTo(id,first){if(this.cur&&this.cur.id===id)return;const ch=this.ensureChain();if(!ch)return;const tr=new Track(ch,id);tr.fade(1,first?2.5:3);if(this.cur){const o=this.cur;o.fade(0,3);this.old.push(o);setTimeout(()=>{o.stop();this.old=this.old.filter(x=>x!==o)},3400)}this.cur=tr},
+  loop(){clearInterval(this.iv);let k=0;this.iv=setInterval(()=>{if(!this.started||!AUD.ctx)return;if(AUD.ctx.state!=='running')return;if(++k%5===0){const id=this.pickId();if(!this.cur||id!==this.cur.id)this.switchTo(id);this.applyVol()}
+   const until=AUD.ctx.currentTime+.4;if(this.cur)this.cur.sched(until);this.old.forEach(t=>{if(!t.dead)t.sched(until)})},100)},
+  pause(){clearInterval(this.iv);this.iv=0;if(AUD.ctx&&AUD.ctx.state==='running'){try{AUD.ctx.suspend()}catch(e){}}},
+  resumeAfter(){if(!this.started)return;[this.cur,...this.old].forEach(t=>{if(t)t.next=null});this.loop()},
+  toggle(){const s=this.set();s.music=!s.music;save();if(s.music){AUD.get();AUD.resume();this.start()}else this.stop();this.refresh();return s.music},
+  setVol(v){this.set().musicVol=Math.max(0,Math.min(1,+v));save();if(this.on()&&!this.started)this.start();this.applyVol(true)},
+  setSfx(v){this.set().sfxVol=Math.max(0,Math.min(1,+v));save();if(AUD.sfx)AUD.sfx.gain.value=this.set().sfxVol},
+  setTrack(id){this.set().musicTrack=id;save();if(this.started)this.switchTo(this.pickId());this.refresh()},
+  nowName(){return this.cur?TRACKS[this.cur.id].n:TRACKS[this.pickId()].n},
+  /* render a preview offline (used by the test harness to write WAVs) */
+  async render(id,sec,seed,startBar){const sr=44100;const oc=new OfflineAudioContext(2,sr*sec|0,sr);const out=oc.createGain();out.gain.value=.7;out.connect(oc.destination);
+   const ch=chain(oc,out);const tr=new Track(ch,id,seed,startBar);tr.out.gain.value=0;tr.out.gain.linearRampToValueAtTime(1,1.2);tr.out.gain.setValueAtTime(1,sec-1.5);tr.out.gain.linearRampToValueAtTime(0,sec);tr.next=0;if(tr.cr){tr.cr.start(0);tr.crStart=true}tr.sched(sec);return oc.startRendering()},
+  refresh(){const on=this.on();['#musHome','#musMap'].forEach(s=>{const b=$(s);if(b){b.textContent=on?'🎵':'🔇';b.title=on?'Music on (tap to mute)':'Music off (tap to play)';b.classList.toggle('off',!on)}});this.renderSet()},
+  renderSet(){const card=$('#setMusic');if(!card)return;const s=this.set();const pct=x=>Math.round((x==null?0:x)*100);
+   card.innerHTML=`<h3>🎵 Music & sound</h3><label class="tog">Background music <input type="checkbox" id="musOn"${s.music?' checked':''}></label>
+   <div class="tog">Music volume <input type="range" id="musVol" min="0" max="100" step="1" value="${pct(this.vol())}"><span class="mv" id="musVolV">${pct(this.vol())}%</span></div>
+   <div class="tog">Sound effects volume <input type="range" id="sfxVol" min="0" max="100" step="1" value="${pct(AUD.sfxVol())}"><span class="mv" id="sfxVolV">${pct(AUD.sfxVol())}%</span></div>
+   <div class="muted" style="margin:8px 0 4px;font-size:14px">Track</div><div class="mtracks"><button data-t="auto" class="${(s.musicTrack||'auto')==='auto'?'on':''}">🔀 Auto (by screen)</button>${Object.entries(TRACKS).map(([k,t])=>`<button data-t="${k}" class="${s.musicTrack===k?'on':''}"><b>${t.n}</b><small>${t.d}</small></button>`).join('')}</div>
+   <div class="muted" style="font-size:12.5px;margin-top:6px">Original music generated live on your device. No recordings, nothing copyrighted. Quieter during timed exams; pauses when the app is in the background.</div>`;
+   $('#musOn').onchange=e=>{if(!!e.target.checked!==this.on())this.toggle()};
+   $('#musVol').oninput=e=>{this.setVol(e.target.value/100);$('#musVolV').textContent=e.target.value+'%'};
+   $('#sfxVol').oninput=e=>{this.setSfx(e.target.value/100);$('#sfxVolV').textContent=e.target.value+'%'};$('#sfxVol').onchange=()=>SFX.tap();
+   card.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{SFX.tap();this.setTrack(b.dataset.t)})}};
+ return M})();
+/* ---------- unlock / resume (mobile autoplay rules + Samsung Internet / Chrome Android stuck-suspended fix) ---------- */
+AUD.unlock=function(){const a=AUD.get();if(!a)return;if(!AUD._silent){try{const b=a.createBuffer(1,1,22050);const s=a.createBufferSource();s.buffer=b;s.connect(a.destination);s.start(0);AUD._silent=1}catch(e){}}
+ if(a.state!=='running'){AUD.resume();clearTimeout(AUD._chk);AUD._chk=setTimeout(()=>{/* some Samsung/Chrome builds leave the context suspended or "interrupted" after backgrounding; rebuild it */
+  if(AUD.ctx===a&&a.state!=='running'&&!document.hidden){AUD._rebuilt=(AUD._rebuilt||0)+1;try{a.close()}catch(e){}AUD.ctx=null;AUD.get();AUD.resume()}},600)}
+ if(!MUS.started&&MUS.on())MUS.start();else if(MUS.started&&!MUS.iv)MUS.resumeAfter()};
+(function musicUI(){['pointerdown','pointerup','touchend','click','keydown'].forEach(ev=>window.addEventListener(ev,()=>{if(!document.hidden)AUD.unlock()},{capture:true,passive:true}));
+ const hide=()=>{MUS.pause()};const showv=()=>{if(document.hidden)return;if(AUD.ctx&&AUD.ctx.state!=='closed'){AUD.resume();MUS.resumeAfter()}};
+ document.addEventListener('visibilitychange',()=>document.hidden?hide():showv());window.addEventListener('pagehide',hide);document.addEventListener('freeze',hide);document.addEventListener('resume',showv);
+ const st=document.createElement('style');st.textContent=`
+#musHome{position:absolute;right:10px;top:10px;z-index:3;width:42px;height:42px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(10,20,34,.55);font-size:20px;color:#fff;cursor:pointer;line-height:1}
+#musHome.off,#musMap.off{opacity:.6}#musMap{position:absolute;right:10px;top:84px;z-index:5;width:40px;height:40px;border-radius:50%;font-size:18px;line-height:1;cursor:pointer;background:rgba(20,32,52,.8);border:2px solid rgba(255,255,255,.3);color:#fff;padding:0}
+#setMusic input[type=range]{flex:1;min-width:110px;max-width:220px;accent-color:#ffd400;margin:0 8px}#setMusic .mv{width:44px;text-align:right;font-weight:800;font-size:14px}
+.mtracks{display:grid;grid-template-columns:1fr 1fr;gap:6px}.mtracks button{text-align:left;border:2px solid #34496e;background:#16233b;color:#e8eefc;border-radius:12px;padding:7px 9px;font:inherit;font-size:14px;cursor:pointer}.mtracks button small{display:block;color:#9fb0c8;font-size:12px}.mtracks button.on{border-color:#ffd400;box-shadow:0 0 0 3px rgba(255,212,0,.25)}.mtracks button[data-t=auto]{grid-column:1/3}
+`;document.head.appendChild(st);
+ const addBtns=()=>{const hero=$('#home canvas')&&$('#home canvas').parentElement;if(hero&&!$('#musHome')){if(getComputedStyle(hero).position==='static')hero.style.position='relative';const b=document.createElement('button');b.id='musHome';b.onclick=e=>{e.stopPropagation();MUS.toggle();SFX.tap()};hero.appendChild(b)}
+  const sc=$('#sites');if(sc&&!$('#musMap')){if(getComputedStyle(sc).position==='static')sc.style.position='relative';const b=document.createElement('button');b.id='musMap';b.onclick=e=>{e.stopPropagation();MUS.toggle();SFX.tap()};sc.appendChild(b)}MUS.refresh()};
+ addEventListener('screen',e=>{if(e.detail==='sites'||(e.detail&&e.detail.id==='sites'))setTimeout(()=>{const b=$('#musMap'),t=$('#sites .topbar');if(b&&t&&t.offsetHeight)b.style.top=(t.offsetTop+t.offsetHeight+8)+'px'},0)});
+ addBtns();
+ window.addEventListener('screen',e=>{addBtns();if(e.detail==='settings'){if(!$('#setMusic')){const c=document.createElement('div');c.className='card';c.id='setMusic';const snd=$('#setSound');const host=snd&&snd.closest('.card');host?host.after(c):$('#settings .wrap').appendChild(c)}MUS.renderSet()}});
+ /* duck immediately when a timed exam opens/closes */
+ {const _o=QZ.open;QZ.open=function(){const r=_o.apply(this,arguments);setTimeout(()=>MUS.applyVol(),30);return r}}
+ {const _f=QZ.finish;QZ.finish=function(){const r=_f.apply(this,arguments);setTimeout(()=>MUS.applyVol(),30);return r}}
+})();
+
 /* ================= NAV + PWA: Home button, Android back button, service worker updates ================= */
 (function(){const tb=$('#sites .topbar');if(tb&&!$('#mapHome')){const b=document.createElement('button');b.className='ib';b.id='mapHome';b.title='Home';b.setAttribute('aria-label','Home');b.textContent='🏠';tb.insertBefore(b,tb.children[1]);b.onclick=()=>{SFX.tap();$('#resOv').classList.remove('on');navStack.length=0;show('home',false)}}})();
 /* Android/browser back: one sentinel history entry. Back closes overlays or goes back a screen, and never replays a finished job. */
@@ -3849,7 +4107,7 @@ try{history.replaceState({lw:0},'');NAV.arm()}catch(e){}
 addEventListener('popstate',()=>{let handled=false;try{handled=NAV.onBack()}catch(e){console.warn(e)}if(handled)NAV.arm();else{NAV.armed=false;toast('Press back again to leave Live Wire')}});
 addEventListener('pointerdown',()=>{if(!NAV.armed)NAV.arm()},{passive:true});
 /* Service worker (only when hosted on http/https, e.g. GitHub Pages). A new version shows a tap-to-reload toast. */
-const PWA={ver:'2700ecb81c',
+const PWA={ver:'7e4330e88f',
  init(){if(!('serviceWorker' in navigator)||!/^https?:$/.test(location.protocol))return;navigator.serviceWorker.register('./sw.js').then(reg=>{this.reg=reg;const watch=w=>{if(!w)return;w.addEventListener('statechange',()=>{if(w.state==='installed'&&navigator.serviceWorker.controller)this.offer(w)})};if(reg.waiting&&navigator.serviceWorker.controller)this.offer(reg.waiting);reg.addEventListener('updatefound',()=>watch(reg.installing));setInterval(()=>reg.update().catch(()=>{}),30*60*1000)}).catch(e=>console.warn('sw',e));
   let reloaded=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloaded||!this.wantReload)return;reloaded=true;try{save()}catch(e){}location.reload()})},
  offer(w){this.waiting=w;let b=$('#updToast');if(!b){b=document.createElement('button');b.id='updToast';b.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:9999;border:0;border-radius:999px;padding:12px 18px;font-weight:900;font-size:15px;background:#ffc629;color:#2d1f00;box-shadow:0 6px 20px rgba(0,0,0,.45)';document.body.appendChild(b)}b.textContent='⬆️ Update available. Tap to reload';b.onclick=()=>{this.wantReload=true;try{save()}catch(e){}b.textContent='Updating…';w.postMessage({type:'SKIP_WAITING'});setTimeout(()=>location.reload(),2500)}}};
